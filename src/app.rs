@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::autostart;
-use crate::config::{Config, Hotkey};
+use crate::config::{Config, Hotkey, UPDATE_REPO};
 use crate::flags::FlagCache;
 use crate::history;
 use crate::hotkeys;
@@ -470,10 +470,6 @@ impl App {
         }
     }
 
-    pub fn schedule_update_check_soon(&mut self) {
-        self.next_update_check = Instant::now();
-    }
-
     /// Start a GitHub release check. The network work happens on a worker
     /// thread and reports back through `update_rx`.
     pub fn check_updates(&mut self) {
@@ -481,23 +477,14 @@ impl App {
             self.set_status("Проверка обновлений уже выполняется.", false);
             return;
         }
-        let repo = self.config.updates.repo.trim().to_string();
-        if repo.is_empty() {
-            self.set_status(
-                "Укажите GitHub-репозиторий owner/repo в разделе обновлений.",
-                true,
-            );
-            return;
-        }
         let installer = self.config.updates.installer_name.clone();
         self.next_update_check = Instant::now() + self.update_interval();
-        self.update_rx = Some(update::check_async(repo, installer));
+        self.update_rx = Some(update::check_async(UPDATE_REPO.to_string(), installer));
         self.set_status("Проверка обновлений…", false);
     }
 
     pub fn maybe_check_updates(&mut self) {
         if !self.config.updates.enabled
-            || self.config.updates.repo.trim().is_empty()
             || self.update_rx.is_some()
             || Instant::now() < self.next_update_check
         {

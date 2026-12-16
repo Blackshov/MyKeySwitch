@@ -56,7 +56,7 @@ Electron/Tauri/egui. Словари и контекстная модель ра�
 
 ### Обновления
 
-- Проверка последнего релиза GitHub (`owner/repo`) в фоне, без блокировки интерфейса.
+- Проверка последнего релиза GitHub (`Blackshov/MyKeySwitch`) в фоне, без блокировки интерфейса.
 - Установщик скачивается через WinHTTP только по HTTPS.
 - SHA-256 проверяется через Windows CNG; без совпадения хэша установка не начинается.
 - Проверенный установщик тихо ставится при выходе и перезапускает MyKeySwitch.
@@ -107,7 +107,7 @@ cargo build --release
 - `dist\MyKeySwitch.exe` — портативная копия;
 - `dist\README.md` и `dist\LICENSE`.
 
-Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.1`.
+Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.2`.
 
 ## Использование
 
@@ -212,10 +212,12 @@ cargo build --release
 ## Обновления через GitHub
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте релиз с тегом версии, например `v0.2.1`.
+2. Создайте релиз с тегом версии, например `v0.2.2`.
 3. Прикрепите к релизу `MyKeySwitch-Setup.exe` и `MyKeySwitch-Setup.exe.sha256`.
-4. В настройках на вкладке «Интерфейс и обновления» укажите репозиторий как
-   `owner/repo` и включите проверку.
+
+Репозиторий обновлений встроен в приложение: `Blackshov/MyKeySwitch`. Отдельная
+настройка в интерфейсе не требуется; проверку можно выключить переключателем
+«Проверять обновления».
 
 MyKeySwitch обращается к GitHub Releases API без токена. Проверка выполняется при
 запуске и затем с заданным интервалом (по умолчанию раз в 24 часа). GitHub отдаёт
@@ -227,15 +229,16 @@ MyKeySwitch обращается к GitHub Releases API без токена. П�
 ## Публикация на GitHub
 
 Репозиторий должен быть публичным: проверка обновлений обращается к GitHub API без
-токена. Имя репозитория может быть любым, но версия тега обязана совпадать с
-`version` в `Cargo.toml`.
+токена. По умолчанию используется `Blackshov/MyKeySwitch`; для форка измените
+`UPDATE_REPO` в `src/config.rs`. Версия тега обязана совпадать с `version` в
+`Cargo.toml`.
 
 Первый push:
 
 ```powershell
 git init -b main
 git add .
-git commit -m "MyKeySwitch 0.2.1"
+git commit -m "MyKeySwitch 0.2.2"
 git remote add origin https://github.com/<owner>/MyKeySwitch.git
 git push -u origin main
 ```
@@ -243,22 +246,21 @@ git push -u origin main
 Релиз:
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте тег `v0.2.1` и опубликуйте релиз на GitHub. Он не должен быть черновиком
+2. Создайте тег `v0.2.2` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
    По желанию добавьте `dist\MyKeySwitch.exe`, `README.md` и `LICENSE`.
-4. В настройках приложения на вкладке «Интерфейс и обновления» укажите репозиторий
-   `owner/repo` и включите проверку обновлений.
+4. Для форка проверьте, что в `src/config.rs` в `UPDATE_REPO` указан ваш репозиторий.
 
 Через GitHub CLI:
 
 ```powershell
 winget install --id GitHub.cli
 gh auth login
-gh release create v0.2.1 `
+gh release create v0.2.2 `
   dist\MyKeySwitch-Setup.exe `
   dist\MyKeySwitch-Setup.exe.sha256 `
-  --title "MyKeySwitch 0.2.1" `
+  --title "MyKeySwitch 0.2.2" `
   --notes "Первый публичный релиз."
 ```
 
@@ -267,8 +269,8 @@ gh release create v0.2.1 `
 установщик на `windows-latest` и прикрепляет файлы к GitHub Release.
 
 ```powershell
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
 ## Ограничения

@@ -9,6 +9,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 pub const CONFIG_VERSION: u32 = 2;
 
+/// Public repository used for automatic updates. Forks should change it here.
+pub const UPDATE_REPO: &str = "Blackshov/MyKeySwitch";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Modifiers {
@@ -309,8 +312,6 @@ impl Default for Notifications {
 #[serde(default)]
 pub struct Updates {
     pub enabled: bool,
-    /// GitHub repository in "owner/repo" form. Empty disables network checks.
-    pub repo: String,
     pub check_interval_hours: u32,
     pub install_on_exit: bool,
     /// File name of the Inno Setup installer attached to a release.
@@ -321,7 +322,6 @@ impl Default for Updates {
     fn default() -> Self {
         Self {
             enabled: true,
-            repo: String::new(),
             check_interval_hours: 24,
             install_on_exit: true,
             installer_name: "MyKeySwitch-Setup.exe".to_string(),
@@ -593,6 +593,21 @@ mod tests {
         assert_eq!(config.autocorrect.pause_ms, 700);
         assert_eq!(config.hotkeys.len(), 1);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn updates_use_the_embedded_repository() {
+        let config = Config::default();
+        assert!(config.updates.enabled);
+        assert_eq!(UPDATE_REPO, "Blackshov/MyKeySwitch");
+    }
+
+    #[test]
+    fn old_update_repo_field_is_ignored() {
+        let text = r#"{"version":2,"updates":{"repo":"old/repo","enabled":false}}"#;
+        let config: Config = serde_json::from_str(text).expect("valid config");
+        assert!(!config.updates.enabled);
+        assert_eq!(config.updates.check_interval_hours, 24);
     }
 
     #[test]

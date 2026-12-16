@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{ActionKey, App};
 use crate::autostart;
-use crate::config::{ModifierAction, ThemeMode, TrayIndicator};
+use crate::config::{ModifierAction, ThemeMode, TrayIndicator, UPDATE_REPO};
 use crate::history;
 use crate::hotkeys;
 use crate::processes;
@@ -90,7 +90,6 @@ const BTN_THEME: i32 = 150;
 const BTN_TRAY: i32 = 151;
 const CHK_UPDATES: i32 = 152;
 const CHK_INSTALL_ON_EXIT: i32 = 153;
-const EDIT_REPO: i32 = 154;
 const BTN_OPEN_DATA: i32 = 155;
 const BTN_OPEN_CONFIG: i32 = 156;
 const BTN_CHECK_UPDATES: i32 = 157;
@@ -391,7 +390,6 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
 
     create_edit(hwnd, hinstance, EDIT_PAUSE, single_line_edit())?;
     create_edit(hwnd, hinstance, EDIT_UNDO, single_line_edit())?;
-    create_edit(hwnd, hinstance, EDIT_REPO, single_line_edit())?;
     create_edit(
         hwnd,
         hinstance,
@@ -438,7 +436,6 @@ pub fn apply_control_themes(app: &App) {
         EDIT_PAUSE,
         EDIT_UNDO,
         EDIT_EXCEPTION_WORDS,
-        EDIT_REPO,
     ] {
         let control = unsafe { GetDlgItem(app.settings, id) };
         if !control.is_null() {
@@ -555,7 +552,6 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_CHECK_UPDATES,
         CHK_UPDATES,
         CHK_INSTALL_ON_EXIT,
-        EDIT_REPO,
         BTN_OPEN_DATA,
         BTN_OPEN_CONFIG,
         BTN_ADD_PROCESS,
@@ -726,7 +722,6 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place(BTN_TRAY, m.margin + s(296), s(132), s(280), s(32));
     place(CHK_UPDATES, x1, s(194), s(220), s(24));
     place(CHK_INSTALL_ON_EXIT, x2, s(194), s(250), s(24));
-    place(EDIT_REPO, x1, s(246), s(360), s(26));
     place(BTN_CHECK_UPDATES, x1, s(286), s(240), s(32));
     place(BTN_OPEN_DATA, x1, s(330), s(240), s(32));
     place(BTN_OPEN_CONFIG, x2, s(330), s(240), s(32));
@@ -773,7 +768,6 @@ fn page_entries() -> Vec<(i32, u8)> {
         (BTN_CHECK_UPDATES, PAGE_MORE),
         (CHK_UPDATES, PAGE_MORE),
         (CHK_INSTALL_ON_EXIT, PAGE_MORE),
-        (EDIT_REPO, PAGE_MORE),
         (BTN_OPEN_DATA, PAGE_MORE),
         (BTN_OPEN_CONFIG, PAGE_MORE),
     ];
@@ -1185,7 +1179,6 @@ fn fill_more_controls(app: &mut App) {
             tray_label(app.config.interface.tray_indicator)
         ),
     );
-    set_control_text(hwnd, EDIT_REPO, &app.config.updates.repo);
     unsafe {
         win32::invalidate(hwnd);
     }
@@ -1208,7 +1201,6 @@ fn apply_text_edits(app: &mut App) {
     let mut pause = app.config.autocorrect.pause_ms;
     let mut undo = app.config.autocorrect.undo_timeout_ms;
     let mut words = app.config.exceptions.words.clone();
-    let mut repo_text = app.config.updates.repo.clone();
 
     // Only read the fields that belong to the page currently on screen.
     // The other page's edits may not have been filled yet and would be empty.
@@ -1232,20 +1224,11 @@ fn apply_text_edits(app: &mut App) {
             }
         };
         words = split_list(&field_text(hwnd, EDIT_EXCEPTION_WORDS));
-    } else if page == PAGE_MORE {
-        repo_text = field_text(hwnd, EDIT_REPO).trim().to_string();
-        if !repo_text.is_empty() && !repo_text.contains('/') {
-            app.set_status("Репозиторий укажите как owner/repo.", true);
-            fill_more_controls(app);
-            return;
-        }
     }
 
     let changed = app.config.autocorrect.pause_ms != pause
         || app.config.autocorrect.undo_timeout_ms != undo
-        || app.config.exceptions.words != words
-        || app.config.updates.repo != repo_text;
-    let repo_changed = app.config.updates.repo != repo_text;
+        || app.config.exceptions.words != words;
     if !changed {
         return;
     }
@@ -1253,11 +1236,7 @@ fn apply_text_edits(app: &mut App) {
     app.config.autocorrect.pause_ms = pause;
     app.config.autocorrect.undo_timeout_ms = undo;
     app.config.exceptions.words = words;
-    app.config.updates.repo = repo_text;
     app.persist_settings("Настройки сохранены.");
-    if repo_changed {
-        app.schedule_update_check_soon();
-    }
 }
 
 fn cycle_single_shift(app: &mut App) {
@@ -1511,7 +1490,6 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, BTN_CHECK_UPDATES),
             GetDlgItem(hwnd, CHK_UPDATES),
             GetDlgItem(hwnd, CHK_INSTALL_ON_EXIT),
-            GetDlgItem(hwnd, EDIT_REPO),
             GetDlgItem(hwnd, BTN_OPEN_DATA),
             GetDlgItem(hwnd, BTN_OPEN_CONFIG),
         ];
@@ -1934,19 +1912,15 @@ fn paint_more(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             right - m.margin,
         );
         label(
-            "Репозиторий GitHub для обновлений (owner/repo):",
+            &format!("Репозиторий обновлений: {UPDATE_REPO}"),
             m.margin,
             s(226),
             right - m.margin,
         );
         label(
-            if app.config.updates.repo.is_empty() {
-                "Пусто — проверка обновлений отключена. Установщик ставится тихо при выходе."
-            } else {
-                "Проверка идёт в фоне; установщик скачивается и проверяется по SHA-256."
-            },
+            "Проверка идёт в фоне; установщик скачивается и проверяется по SHA-256.",
             m.margin,
-            s(282),
+            s(258),
             right - m.margin,
         );
         label(
@@ -2644,10 +2618,7 @@ unsafe extern "system" fn settings_wndproc(
                     _ => {}
                 }
             } else if code == EN_KILLFOCUS
-                && matches!(
-                    id,
-                    EDIT_PAUSE | EDIT_UNDO | EDIT_REPO | EDIT_EXCEPTION_WORDS
-                )
+                && matches!(id, EDIT_PAUSE | EDIT_UNDO | EDIT_EXCEPTION_WORDS)
             {
                 apply_text_edits(app);
             }
