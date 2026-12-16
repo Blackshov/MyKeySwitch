@@ -337,6 +337,22 @@ mod tests {
     }
 
     #[test]
+    fn ukraine_flag_has_blue_and_yellow_bands() {
+        let file = FLAGS.get_file("ua.png").expect("ua flag");
+        let image = decode_png(file.contents()).expect("decodable png");
+        let top = image.get_pixel(32, 8);
+        let bottom = image.get_pixel(32, 40);
+        assert!(
+            top[2] > 150 && top[0] < 40,
+            "top band should be blue, got {top:?}"
+        );
+        assert!(
+            bottom[0] > 200 && bottom[1] > 150 && bottom[2] < 40,
+            "bottom band should be yellow, got {bottom:?}"
+        );
+    }
+
+    #[test]
     fn creates_tray_icon_from_flag() {
         let file = FLAGS.get_file("ru.png").expect("ru flag");
         let image = decode_png(file.contents()).expect("decodable png");

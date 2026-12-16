@@ -107,7 +107,7 @@ cargo build --release
 - `dist\MyKeySwitch.exe` — портативная копия;
 - `dist\README.md` и `dist\LICENSE`.
 
-Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.0`.
+Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.1`.
 
 ## Использование
 
@@ -212,7 +212,7 @@ cargo build --release
 ## Обновления через GitHub
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте релиз с тегом версии, например `v0.2.0`.
+2. Создайте релиз с тегом версии, например `v0.2.1`.
 3. Прикрепите к релизу `MyKeySwitch-Setup.exe` и `MyKeySwitch-Setup.exe.sha256`.
 4. В настройках на вкладке «Интерфейс и обновления» укажите репозиторий как
    `owner/repo` и включите проверку.
@@ -235,7 +235,7 @@ MyKeySwitch обращается к GitHub Releases API без токена. П�
 ```powershell
 git init -b main
 git add .
-git commit -m "MyKeySwitch 0.2.0"
+git commit -m "MyKeySwitch 0.2.1"
 git remote add origin https://github.com/<owner>/MyKeySwitch.git
 git push -u origin main
 ```
@@ -243,7 +243,7 @@ git push -u origin main
 Релиз:
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте тег `v0.2.0` и опубликуйте релиз на GitHub. Он не должен быть черновиком
+2. Создайте тег `v0.2.1` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
    По желанию добавьте `dist\MyKeySwitch.exe`, `README.md` и `LICENSE`.
@@ -255,10 +255,10 @@ git push -u origin main
 ```powershell
 winget install --id GitHub.cli
 gh auth login
-gh release create v0.2.0 `
+gh release create v0.2.1 `
   dist\MyKeySwitch-Setup.exe `
   dist\MyKeySwitch-Setup.exe.sha256 `
-  --title "MyKeySwitch 0.2.0" `
+  --title "MyKeySwitch 0.2.1" `
   --notes "Первый публичный релиз."
 ```
 
@@ -267,8 +267,8 @@ gh release create v0.2.0 `
 установщик на `windows-latest` и прикрепляет файлы к GitHub Release.
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 ## Ограничения
@@ -291,8 +291,7 @@ git push origin v0.2.0
 
 - Код MyKeySwitch распространяется по лицензии MIT (см. `LICENSE`).
 - Флаги взяты из проекта [flag-icons](https://github.com/lipis/flag-icons)
-  (лицензия MIT). Полный текст: `assets/flags/LICENSE.txt`. Флаг для раскладки UA
-  заменён пользовательским изображением.
+  (лицензия MIT). Полный текст: `assets/flags/LICENSE.txt`.
 - Частотные словари RU/EN: [FrequencyWords](https://github.com/hermitdave/FrequencyWords)
   (лицензия MIT). Текст: `assets/dict/FrequencyWords-LICENSE.txt`.
 - Иконка приложения и PNG-флаги сгенерированы из SVG-исходников `flag-icons`
