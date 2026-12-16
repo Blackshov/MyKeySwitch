@@ -1,0 +1,5 @@
+/target
+/dist
+/.idea
+/tools/flag-icons
+/tools/gen-flags/node_modules

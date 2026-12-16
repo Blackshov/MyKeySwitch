@@ -1,0 +1,9 @@
+{
+  "name": "mykeyswitch-gen-flags",
+  "private": true,
+  "version": "0.1.0",
+  "description": "One-off renderer for rectangular flag PNGs used by MyKeySwitch",
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}
