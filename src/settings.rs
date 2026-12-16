@@ -677,8 +677,15 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place(BTN_CLEAR_RULES, x3, s(218), s(180), s(30));
     place(EDIT_PAUSE, s(140), s(260), s(70), s(26));
     place(EDIT_UNDO, s(370), s(260), s(90), s(26));
-    place(BTN_SINGLE_SHIFT, x1, s(302), s(240), s(30));
-    place(BTN_SINGLE_CTRL, x2, s(302), s(240), s(30));
+    let single_width = s(320);
+    place(BTN_SINGLE_SHIFT, x1, s(302), single_width, s(30));
+    place(
+        BTN_SINGLE_CTRL,
+        x1 + single_width + s(10),
+        s(302),
+        single_width,
+        s(30),
+    );
     place(BTN_MANUAL_KEY, x1, s(356), s(215), s(30));
     place(BTN_UNDO_KEY, x2, s(356), s(215), s(30));
     place(BTN_SUSPEND_KEY, x3, s(356), s(230), s(30));
