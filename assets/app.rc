@@ -18,11 +18,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "MyKeySwitch contributors"
       VALUE "FileDescription", "MyKeySwitch"
-      VALUE "FileVersion", "0.2.3"
+      VALUE "FileVersion", "0.2.4"
       VALUE "InternalName", "mykeyswitch"
       VALUE "OriginalFilename", "MyKeySwitch.exe"
       VALUE "ProductName", "MyKeySwitch"
-      VALUE "ProductVersion", "0.2.3"
+      VALUE "ProductVersion", "0.2.4"
     END
   END
   BLOCK "VarFileInfo"

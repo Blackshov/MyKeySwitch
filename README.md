@@ -13,10 +13,13 @@ Electron/Tauri/egui. Словари и контекстная модель ра�
 ### Раскладки
 
 - Своё глобальное сочетание для каждой установленной раскладки.
+- Список раскладок берётся из установленных в Windows раскладок пользователя
+  и обновляется автоматически при добавлении или удалении языка.
 - Переключение раскладки активного окна и немедленное обновление значка в трее.
 - Флаг обновляется при любом способе переключения: горячая клавиша MyKeySwitch,
   `Win+Space`, `Alt+Shift`, меню трея.
-- В трее можно показывать флаги стран или буквы `RU`/`EN`/`DE`/`UA`.
+- В трее можно показывать флаги стран или буквенный код языка для любой раскладки
+  (`RU`, `EN`, `DE`, `UA`, `FR`…).
 - Окно настроек на русском языке, тёмная и светлая темы, режим «как в системе».
 - Контекстное меню трея: настройки, список раскладок, автозапуск, выход.
 - Автозапуск при входе в Windows (`HKCU\...\Run`, запуск с `--autostart`).
@@ -91,8 +94,8 @@ cargo build --release
 .\target\debug\mykeyswitch.exe --list-layouts
 ```
 
-Команда выводит KLID, фактический HKL, LANGID, код страны, имя раскладки, файл флага
-и назначенное сочетание.
+Команда выводит реальные раскладки Windows: KLID, фактический HKL, LANGID, код
+страны, имя раскладки, файл флага и назначенное сочетание.
 
 ### Установщик
 
@@ -107,7 +110,7 @@ cargo build --release
 - `dist\MyKeySwitch.exe` — портативная копия;
 - `dist\README.md` и `dist\LICENSE`.
 
-Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.3`.
+Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.4`.
 
 ## Использование
 
@@ -121,7 +124,8 @@ cargo build --release
    значение сохранится. Повтор внутри MyKeySwitch не допускается.
 5. Левый клик по значку в трее открывает/скрывает настройки. Правый клик — меню:
    можно выбрать раскладку, включить автозапуск или выйти.
-6. «Обновить список» перечитывает раскладки Windows (например, после добавления языка).
+6. «Обновить список» перечитывает раскладки Windows. Список также обновляется сам
+   в течение нескольких секунд после добавления или удаления языка в Windows.
 7. Вкладка «Исключения» показывает приложения с открытыми окнами. Выключите
    переключатель у игры, IDE или другого приложения, где автокоррекция не нужна.
    Кнопка «Добавить программу…» открывает проводник и добавляет `.exe` вручную.
@@ -212,7 +216,7 @@ cargo build --release
 ## Обновления через GitHub
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте релиз с тегом версии, например `v0.2.3`.
+2. Создайте релиз с тегом версии, например `v0.2.4`.
 3. Прикрепите к релизу `MyKeySwitch-Setup.exe` и `MyKeySwitch-Setup.exe.sha256`.
 
 Репозиторий обновлений встроен в приложение: `Blackshov/MyKeySwitch`. Отдельная
@@ -238,7 +242,7 @@ MyKeySwitch обращается к GitHub Releases API без токена. П�
 ```powershell
 git init -b main
 git add .
-git commit -m "MyKeySwitch 0.2.3"
+git commit -m "MyKeySwitch 0.2.4"
 git remote add origin https://github.com/<owner>/MyKeySwitch.git
 git push -u origin main
 ```
@@ -246,7 +250,7 @@ git push -u origin main
 Релиз:
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте тег `v0.2.3` и опубликуйте релиз на GitHub. Он не должен быть черновиком
+2. Создайте тег `v0.2.4` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
    По желанию добавьте `dist\MyKeySwitch.exe`, `README.md` и `LICENSE`.
@@ -257,10 +261,10 @@ git push -u origin main
 ```powershell
 winget install --id GitHub.cli
 gh auth login
-gh release create v0.2.3 `
+gh release create v0.2.4 `
   dist\MyKeySwitch-Setup.exe `
   dist\MyKeySwitch-Setup.exe.sha256 `
-  --title "MyKeySwitch 0.2.3" `
+  --title "MyKeySwitch 0.2.4" `
   --notes "Первый публичный релиз."
 ```
 
@@ -269,8 +273,8 @@ gh release create v0.2.3 `
 установщик на `windows-latest` и прикрепляет файлы к GitHub Release.
 
 ```powershell
-git tag v0.2.3
-git push origin v0.2.3
+git tag v0.2.4
+git push origin v0.2.4
 ```
 
 ## Ограничения

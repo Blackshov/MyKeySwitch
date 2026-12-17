@@ -96,6 +96,9 @@ pub struct App {
     pub settings: HWND,
     pub config: Config,
     pub layouts: Vec<Layout>,
+    layouts_source: String,
+    layouts_signature: String,
+    layout_poll_ticks: u32,
     pub current_klid: Option<String>,
     pub current_hkl: HKL,
     pub flags: FlagCache,
@@ -135,6 +138,9 @@ impl App {
             settings: null_mut(),
             config,
             layouts: Vec::new(),
+            layouts_source: String::new(),
+            layouts_signature: String::new(),
+            layout_poll_ticks: 0,
             current_klid: None,
             current_hkl: null_mut(),
             flags: FlagCache::new(),
@@ -242,10 +248,45 @@ impl App {
     }
 
     pub fn refresh_layouts(&mut self) {
+        self.layouts_source = layouts::source_signature();
         self.layouts = layouts::enumerate();
+        self.layouts_signature = layouts::signature(&self.layouts);
         self.sync_autocorrect();
         self.reregister_hotkeys();
         self.poll_layout(true);
+    }
+
+    /// Re-read the Windows layout list and apply it if it changed. Called from
+    /// the poll timer so adding or removing a language in Windows shows up
+    /// without restarting the app or pressing "Обновить список".
+    pub fn check_layouts_changed(&mut self) {
+        let source = layouts::source_signature();
+        if source == self.layouts_source {
+            return;
+        }
+        self.layouts_source = source;
+        let new_layouts = layouts::enumerate();
+        let signature = layouts::signature(&new_layouts);
+        if signature == self.layouts_signature {
+            return;
+        }
+        log::info(&format!(
+            "keyboard layouts changed: {} ({})",
+            new_layouts.len(),
+            new_layouts
+                .iter()
+                .map(|layout| layout.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        self.layouts = new_layouts;
+        self.layouts_signature = signature;
+        self.sync_autocorrect();
+        self.reregister_hotkeys();
+        self.poll_layout(true);
+        if !self.settings.is_null() {
+            settings::refresh(self);
+        }
     }
 
     pub fn sync_autocorrect(&self) {
@@ -376,27 +417,19 @@ impl App {
     pub fn update_tray(&mut self, force: bool) {
         let current = self.current_layout();
         let country = current.and_then(|layout| layout.country.clone());
-        let letters =
-            country
-                .as_deref()
-                .and_then(|code| match code.to_ascii_lowercase().as_str() {
-                    "us" => Some("EN"),
-                    "ru" => Some("RU"),
-                    "de" => Some("DE"),
-                    "ua" => Some("UA"),
-                    _ => None,
-                });
         let use_letters =
             self.config.interface.tray_indicator == crate::config::TrayIndicator::Letters;
-        let key = if use_letters {
-            letters
-                .map(|value| format!("@letters-{value}"))
-                .unwrap_or_else(|| "_globe".to_string())
+        let letters = if use_letters {
+            current.and_then(|layout| layout.short_code())
         } else {
-            country
+            None
+        };
+        let key = match &letters {
+            Some(code) => format!("@letters-{code}"),
+            None => country
                 .as_ref()
                 .map(|code| code.to_ascii_uppercase())
-                .unwrap_or_else(|| "_globe".to_string())
+                .unwrap_or_else(|| "_globe".to_string()),
         };
         let tooltip = current
             .map(|layout| layout.tooltip())
@@ -415,13 +448,9 @@ impl App {
             return;
         }
 
-        let icon = if use_letters {
-            match letters {
-                Some(letters) => self.flags.letters_icon(letters, 32),
-                None => self.flags.icon_for(country.as_deref(), 32),
-            }
-        } else {
-            self.flags.icon_for(country.as_deref(), 32)
+        let icon = match &letters {
+            Some(code) => self.flags.letters_icon(code, 32),
+            None => self.flags.icon_for(country.as_deref(), 32),
         };
         if icon.is_null() {
             return;
@@ -1316,6 +1345,11 @@ unsafe extern "system" fn hidden_wndproc(
             0
         }
         WM_TIMER if wparam == TIMER_POLL => {
+            app.layout_poll_ticks = app.layout_poll_ticks.wrapping_add(1);
+            if app.layout_poll_ticks >= 25 {
+                app.layout_poll_ticks = 0;
+                app.check_layouts_changed();
+            }
             app.poll_layout(false);
             app.retry_tray();
             app.apply_pending_rule();

@@ -845,7 +845,7 @@ fn theme_label(theme: ThemeMode) -> &'static str {
 fn tray_label(indicator: TrayIndicator) -> &'static str {
     match indicator {
         TrayIndicator::Flags => "флаги",
-        TrayIndicator::Letters => "EN / RU",
+        TrayIndicator::Letters => "буквы языка",
     }
 }
 
@@ -1718,13 +1718,20 @@ fn paint_layouts(app: &App, hdc: HDC, m: &LayoutMetrics, client: &RECT) {
         header.top = s(104);
         header.bottom = s(126);
         let migrated = app.config.migrated_from_v1 && !app.config.autocorrect.enabled;
+        let subtitle = if app.layouts.is_empty() {
+            "Раскладки Windows не найдены. Нажмите «Обновить список».".to_string()
+        } else if migrated {
+            "После обновления автокоррекция выключена. Включите её на вкладке «Автокоррекция»."
+                .to_string()
+        } else {
+            format!(
+                "Раскладок Windows: {}. Выберите раскладку и назначьте ей сочетание клавиш.",
+                app.layouts.len()
+            )
+        };
         win32::draw_text(
             hdc,
-            if migrated {
-                "После обновления автокоррекция выключена. Включите её на вкладке «Автокоррекция»."
-            } else {
-                "Выберите раскладку и назначьте ей сочетание клавиш."
-            },
+            &subtitle,
             header,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             app.body_font,

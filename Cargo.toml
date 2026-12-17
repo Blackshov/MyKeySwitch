@@ -1,6 +1,6 @@
 [package]
 name = "MyKeySwitch"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Keyboard layout hotkeys and RU/EN autocorrection for Windows"
 license = "MIT"
