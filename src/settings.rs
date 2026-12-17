@@ -659,39 +659,42 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place(TAB_EXCEPTIONS, m.margin + s(316), tab_y, s(140), s(32));
     place(TAB_MORE, m.margin + s(464), tab_y, s(240), s(32));
 
-    // Autocorrection page.
+    // Autocorrection page: a three-column grid with a fixed gap, so buttons
+    // and checkboxes never touch or overlap at any DPI.
+    let gap = s(10);
+    let col_width = ((width - gap * 2) / 3).max(s(150));
     let x1 = m.margin;
-    let x2 = m.margin + s(210);
-    let x3 = m.margin + s(430);
-    place(CHK_EARLY, x1, s(132), s(200), s(24));
-    place(CHK_TYPOS, x2, s(132), s(200), s(24));
-    place(CHK_DOUBLE_CAPS, x3, s(132), s(230), s(24));
-    place(CHK_TELEGRAM, x1, s(162), s(200), s(24));
-    place(CHK_CONTEXT, x3, s(192), s(250), s(24));
-    place(CHK_DOUBLE_SHIFT, x2, s(162), s(200), s(24));
-    place(CHK_BOTH_SHIFT, x3, s(162), s(230), s(24));
-    place(CHK_NOTIFY, x1, s(192), s(200), s(24));
-    place(CHK_SOUND, x2, s(192), s(200), s(24));
-    place(CHK_HISTORY, x1, s(222), s(200), s(24));
-    place(BTN_CLEAR_HISTORY, x2, s(218), s(180), s(30));
-    place(BTN_CLEAR_RULES, x3, s(218), s(180), s(30));
+    let x2 = x1 + col_width + gap;
+    let x3 = x2 + col_width + gap;
+    place(CHK_EARLY, x1, s(132), col_width, s(24));
+    place(CHK_TYPOS, x2, s(132), col_width, s(24));
+    place(CHK_DOUBLE_CAPS, x3, s(132), col_width, s(24));
+    place(CHK_TELEGRAM, x1, s(162), col_width, s(24));
+    place(CHK_CONTEXT, x3, s(192), col_width, s(24));
+    place(CHK_DOUBLE_SHIFT, x2, s(162), col_width, s(24));
+    place(CHK_BOTH_SHIFT, x3, s(162), col_width, s(24));
+    place(CHK_NOTIFY, x1, s(192), col_width, s(24));
+    place(CHK_SOUND, x2, s(192), col_width, s(24));
+    place(CHK_HISTORY, x1, s(222), col_width, s(24));
+    place(BTN_CLEAR_HISTORY, x2, s(218), col_width, s(30));
+    place(BTN_CLEAR_RULES, x3, s(218), col_width, s(30));
     place(EDIT_PAUSE, s(140), s(260), s(70), s(26));
     place(EDIT_UNDO, s(370), s(260), s(90), s(26));
-    let single_width = s(320);
+    let single_width = (width - gap) / 2;
     place(BTN_SINGLE_SHIFT, x1, s(302), single_width, s(30));
     place(
         BTN_SINGLE_CTRL,
-        x1 + single_width + s(10),
+        x1 + single_width + gap,
         s(302),
         single_width,
         s(30),
     );
-    place(BTN_MANUAL_KEY, x1, s(356), s(215), s(30));
-    place(BTN_UNDO_KEY, x2, s(356), s(215), s(30));
-    place(BTN_SUSPEND_KEY, x3, s(356), s(230), s(30));
-    place(BTN_SEL_LAYOUT_KEY, x1, s(392), s(215), s(30));
-    place(BTN_SEL_CASE_KEY, x2, s(392), s(215), s(30));
-    place(BTN_SEL_TRANSLIT_KEY, x3, s(392), s(230), s(30));
+    place(BTN_MANUAL_KEY, x1, s(356), col_width, s(30));
+    place(BTN_UNDO_KEY, x2, s(356), col_width, s(30));
+    place(BTN_SUSPEND_KEY, x3, s(356), col_width, s(30));
+    place(BTN_SEL_LAYOUT_KEY, x1, s(392), col_width, s(30));
+    place(BTN_SEL_CASE_KEY, x2, s(392), col_width, s(30));
+    place(BTN_SEL_TRANSLIT_KEY, x3, s(392), col_width, s(30));
     place(EDIT_EXCEPTION_WORDS, x1, s(446), width, s(52));
 
     // Exceptions page.
