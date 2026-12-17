@@ -727,14 +727,17 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
         s(32),
     );
 
-    // Interface and updates page.
-    place(BTN_THEME, x1, s(132), s(280), s(32));
-    place(BTN_TRAY, m.margin + s(296), s(132), s(280), s(32));
-    place(CHK_UPDATES, x1, s(194), s(220), s(24));
-    place(CHK_INSTALL_ON_EXIT, x2, s(194), s(250), s(24));
-    place(BTN_CHECK_UPDATES, x1, s(286), s(240), s(32));
-    place(BTN_OPEN_DATA, x1, s(330), s(240), s(32));
-    place(BTN_OPEN_CONFIG, x2, s(330), s(240), s(32));
+    // Interface and updates page: the same gap grid as the autocorrection
+    // page, so paired buttons never touch or overlap at any DPI.
+    let half_width = (width - gap) / 2;
+    let second_x = x1 + half_width + gap;
+    place(BTN_THEME, x1, s(132), half_width, s(32));
+    place(BTN_TRAY, second_x, s(132), half_width, s(32));
+    place(CHK_UPDATES, x1, s(194), half_width, s(24));
+    place(CHK_INSTALL_ON_EXIT, second_x, s(194), half_width, s(24));
+    place(BTN_CHECK_UPDATES, x1, s(286), half_width, s(32));
+    place(BTN_OPEN_DATA, x1, s(330), half_width, s(32));
+    place(BTN_OPEN_CONFIG, second_x, s(330), half_width, s(32));
 
     update_buttons(app);
 }

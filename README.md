@@ -110,7 +110,7 @@ cargo build --release
 - `dist\MyKeySwitch.exe` — портативная копия;
 - `dist\README.md` и `dist\LICENSE`.
 
-Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.5`.
+Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.2.6`.
 
 ## Использование
 
@@ -216,7 +216,7 @@ cargo build --release
 ## Обновления через GitHub
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте релиз с тегом версии, например `v0.2.5`.
+2. Создайте релиз с тегом версии, например `v0.2.6`.
 3. Прикрепите к релизу `MyKeySwitch-Setup.exe` и `MyKeySwitch-Setup.exe.sha256`.
 
 Репозиторий обновлений встроен в приложение: `Blackshov/MyKeySwitch`. Отдельная
@@ -242,7 +242,7 @@ MyKeySwitch обращается к GitHub Releases API без токена. П�
 ```powershell
 git init -b main
 git add .
-git commit -m "MyKeySwitch 0.2.5"
+git commit -m "MyKeySwitch 0.2.6"
 git remote add origin https://github.com/<owner>/MyKeySwitch.git
 git push -u origin main
 ```
@@ -250,7 +250,7 @@ git push -u origin main
 Релиз:
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте тег `v0.2.5` и опубликуйте релиз на GitHub. Он не должен быть черновиком
+2. Создайте тег `v0.2.6` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
    По желанию добавьте `dist\MyKeySwitch.exe`, `README.md` и `LICENSE`.
@@ -261,10 +261,10 @@ git push -u origin main
 ```powershell
 winget install --id GitHub.cli
 gh auth login
-gh release create v0.2.5 `
+gh release create v0.2.6 `
   dist\MyKeySwitch-Setup.exe `
   dist\MyKeySwitch-Setup.exe.sha256 `
-  --title "MyKeySwitch 0.2.5" `
+  --title "MyKeySwitch 0.2.6" `
   --notes "Первый публичный релиз."
 ```
 
@@ -273,8 +273,8 @@ gh release create v0.2.5 `
 установщик на `windows-latest` и прикрепляет файлы к GitHub Release.
 
 ```powershell
-git tag v0.2.5
-git push origin v0.2.5
+git tag v0.2.6
+git push origin v0.2.6
 ```
 
 ## Ограничения
