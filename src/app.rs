@@ -17,8 +17,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsIconic, IsWindow,
     IsWindowVisible, PostMessageW, PostQuitMessage, RegisterWindowMessageW, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, GWLP_USERDATA, HICON, WM_CLOSE,
-    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE, WM_QUERYENDSESSION,
-    WM_RBUTTONUP, WM_TIMER, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MBUTTONUP, WM_NCCREATE,
+    WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 use crate::autostart;
@@ -116,6 +116,7 @@ pub struct App {
     pub capture_target: Option<String>,
     pub selected_klid: Option<String>,
     pub settings_page: u8,
+    pub settings_data_mode: u8,
     pub status: String,
     pub status_error: bool,
     pub dpi: u32,
@@ -158,6 +159,7 @@ impl App {
             capture_target: None,
             selected_klid: None,
             settings_page: 0,
+            settings_data_mode: 0,
             status: String::new(),
             status_error: false,
             dpi,
@@ -1071,9 +1073,23 @@ impl App {
         match message {
             WM_LBUTTONUP => self.toggle_settings(),
             WM_RBUTTONUP => self.open_tray_menu(),
+            WM_MBUTTONUP => self.switch_next_layout(),
             WM_LBUTTONDBLCLK => self.show_settings(),
             _ => {}
         }
+    }
+
+    fn switch_next_layout(&mut self) {
+        if self.layouts.is_empty() {
+            return;
+        }
+        let index = self
+            .current_klid
+            .as_ref()
+            .and_then(|klid| self.layouts.iter().position(|layout| &layout.klid == klid))
+            .map(|index| (index + 1) % self.layouts.len())
+            .unwrap_or(0);
+        self.switch_to_layout_index(index, false);
     }
 
     fn request_exit(&mut self) {

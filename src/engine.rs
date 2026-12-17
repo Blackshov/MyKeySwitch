@@ -1072,21 +1072,22 @@ impl Engine {
     }
 
     fn typo_injection(&mut self, word: &Word) -> Option<Injection> {
-        if word.lang != Lang::Ru || word.len() < 4 {
+        if word.len() < 4 {
             return None;
         }
-        let typed = word.render(Lang::Ru);
+        let lang = word.lang;
+        let typed = word.render(lang);
         if !looks_like_word(&typed) || self.is_excepted(&typed) || self.is_custom(&typed) {
             return None;
         }
         if self.rule_for(&typed).is_some() {
             return None;
         }
-        let dictionary = Dictionaries::get(Lang::Ru);
+        let dictionary = Dictionaries::get(lang);
         if dictionary.frequency(&typed) > 0 {
             return None;
         }
-        let candidate = dictionary.nearest_ru(&typed, 100)?;
+        let candidate = dictionary.nearest(&typed, lang, 100)?;
         let mut text = match_case(&candidate.word, &typed);
         if self.config.fix_double_caps {
             text = fix_leading_double_caps(&text);
@@ -1099,7 +1100,7 @@ impl Engine {
             backspaces: word.len(),
             text,
             trigger: None,
-            target: Lang::Ru,
+            target: lang,
             kind: CorrectionKind::Typo,
         })
     }
@@ -1701,5 +1702,20 @@ mod tests {
         assert_eq!(injection.text, "привет");
         assert_eq!(injection.kind, CorrectionKind::Typo);
         assert_eq!(injection.backspaces, 6);
+    }
+
+    #[test]
+    fn fixes_an_english_typo_on_space() {
+        let mut engine = engine_no_early();
+        // "recieve" -> "receive"
+        for scan in [0x13u8, 0x12, 0x2E, 0x17, 0x12, 0x2F, 0x12] {
+            let _ = engine.on_key(scan, false, false, Some(Lang::En), Instant::now());
+        }
+        let outcome = engine.on_trigger(0x39, false, false, Lang::En, Instant::now());
+        let injection = outcome.injection.expect("english typo correction");
+        assert_eq!(injection.text, "receive");
+        assert_eq!(injection.kind, CorrectionKind::Typo);
+        assert_eq!(injection.target, Lang::En);
+        assert_eq!(injection.backspaces, 7);
     }
 }

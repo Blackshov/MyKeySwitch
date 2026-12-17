@@ -98,7 +98,7 @@ fn read_clipboard_text() -> Option<String> {
     None
 }
 
-fn write_clipboard_text(text: &str) -> bool {
+pub fn write_clipboard_text(text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = units.len() * 2;
     unsafe {

@@ -86,14 +86,22 @@ impl Dictionary {
             .unwrap_or(0)
     }
 
-    /// Best Russian word within Damerau-Levenshtein distance one that occurs
-    /// at least `min_frequency` times. Used for typo correction of unknown
-    /// Russian words.
-    pub fn nearest_ru(&self, word: &str, min_frequency: u64) -> Option<Entry> {
-        const ALPHABET: [char; 33] = [
+    /// Best word within Damerau-Levenshtein distance one in the alphabet of
+    /// `lang` that occurs at least `min_frequency` times. Used for typo
+    /// correction of unknown Russian and English words.
+    pub fn nearest(&self, word: &str, lang: Lang, min_frequency: u64) -> Option<Entry> {
+        const RU_ALPHABET: [char; 33] = [
             'а', 'б', 'в', 'г', 'д', 'е', 'ё', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
             'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
         ];
+        const EN_ALPHABET: [char; 26] = [
+            'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q',
+            'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+        ];
+        let alphabet: &[char] = match lang {
+            Lang::Ru => &RU_ALPHABET,
+            Lang::En => &EN_ALPHABET,
+        };
         let normalized = normalize(word);
         let chars: Vec<char> = normalized.chars().collect();
         if chars.len() < 3 {
@@ -136,7 +144,7 @@ impl Dictionary {
             consider(candidate.into_iter().collect());
         }
         for index in 0..chars.len() {
-            for letter in ALPHABET {
+            for &letter in alphabet {
                 if chars[index] == letter {
                     continue;
                 }
@@ -146,7 +154,7 @@ impl Dictionary {
             }
         }
         for index in 0..=chars.len() {
-            for letter in ALPHABET {
+            for &letter in alphabet {
                 let mut candidate = chars.clone();
                 candidate.insert(index, letter);
                 consider(candidate.into_iter().collect());
@@ -254,5 +262,27 @@ mod tests {
         assert!(dictionaries.ru().has_prefix("прив"));
         assert!(dictionaries.en().len() > 20_000);
         assert!(dictionaries.ru().len() > 20_000);
+    }
+
+    #[test]
+    fn nearest_finds_english_and_russian_typos_in_their_alphabets() {
+        let en = Dictionary::from_text("receive 500\nworld 100\n");
+        assert_eq!(
+            en.nearest("recieve", Lang::En, 100).map(|entry| entry.word),
+            Some("receive".to_string())
+        );
+        assert_eq!(
+            en.nearest("recxive", Lang::En, 100).map(|entry| entry.word),
+            Some("receive".to_string())
+        );
+        assert!(en.nearest("recxive", Lang::Ru, 100).is_none());
+        assert!(en.nearest("receive", Lang::En, 100).is_none());
+
+        let ru = Dictionary::from_text("привет 500\n");
+        assert_eq!(
+            ru.nearest("превет", Lang::Ru, 100).map(|entry| entry.word),
+            Some("привет".to_string())
+        );
+        assert!(ru.nearest("привет", Lang::Ru, 100).is_none());
     }
 }

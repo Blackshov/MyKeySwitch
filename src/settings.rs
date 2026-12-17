@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -7,8 +8,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, PAINTSTRUCT,
 };
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
-    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+    OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows_sys::Win32::UI::Controls::{
     SetWindowTheme, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON, ODT_LISTBOX,
@@ -18,22 +19,23 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetDlgItem,
-    GetParent, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, MoveWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL,
-    ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, GWLP_WNDPROC, HMENU, LBN_DBLCLK,
-    LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCURSEL,
-    LB_GETITEMRECT, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA,
-    LB_SETITEMHEIGHT, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, WA_INACTIVE, WM_ACTIVATE,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT, WNDPROC, WS_CAPTION, WS_CHILD,
-    WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetParent, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, MessageBoxW, MoveWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW,
+    DI_NORMAL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, GWLP_WNDPROC, HMENU,
+    IDYES, LBN_DBLCLK, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING,
+    LB_GETCURSEL, LB_GETITEMRECT, LB_GETTEXT, LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT,
+    LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MSG, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT,
+    WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
 use crate::autostart;
-use crate::config::{ModifierAction, ThemeMode, TrayIndicator, UPDATE_REPO};
+use crate::config::{Config, ModifierAction, ThemeMode, TrayIndicator, UPDATE_REPO};
+use crate::dictionary;
 use crate::history;
 use crate::hotkeys;
 use crate::processes;
@@ -48,9 +50,15 @@ const PAGE_LAYOUTS: u8 = 0;
 const PAGE_AUTOCORRECT: u8 = 1;
 const PAGE_EXCEPTIONS: u8 = 2;
 const PAGE_MORE: u8 = 3;
+const PAGE_DATA: u8 = 4;
+
+const DATA_HISTORY: u8 = 0;
+const DATA_RULES: u8 = 1;
+const DATA_WORDS: u8 = 2;
 
 const LIST_ID: i32 = 200;
 const LIST_PROCESSES: i32 = 201;
+const LIST_DATA: i32 = 202;
 const BTN_ASSIGN: i32 = 100;
 const BTN_RESET: i32 = 101;
 const BTN_REFRESH: i32 = 102;
@@ -61,6 +69,7 @@ const TAB_LAYOUTS: i32 = 110;
 const TAB_AUTOCORRECT: i32 = 111;
 const TAB_MORE: i32 = 112;
 const TAB_EXCEPTIONS: i32 = 113;
+const TAB_DATA: i32 = 114;
 
 const CHK_EARLY: i32 = 120;
 const CHK_TYPOS: i32 = 121;
@@ -95,6 +104,18 @@ const BTN_OPEN_CONFIG: i32 = 156;
 const BTN_CHECK_UPDATES: i32 = 157;
 const BTN_ADD_PROCESS: i32 = 158;
 const BTN_REFRESH_PROCESSES: i32 = 159;
+const BTN_DATA_HISTORY: i32 = 160;
+const BTN_DATA_RULES: i32 = 161;
+const BTN_DATA_WORDS: i32 = 162;
+const BTN_DATA_DELETE: i32 = 163;
+const BTN_DATA_ACTION: i32 = 164;
+const EDIT_DATA_WORD: i32 = 165;
+const BTN_DATA_ADD: i32 = 166;
+const BTN_EXPORT_CONFIG: i32 = 170;
+const BTN_IMPORT_CONFIG: i32 = 171;
+const BTN_RESET_CONFIG: i32 = 172;
+const BTN_OPEN_LOG: i32 = 173;
+const BTN_COPY_DIAG: i32 = 174;
 
 const BN_CLICKED: u32 = 0;
 const EN_KILLFOCUS: u32 = 0x0200;
@@ -135,6 +156,258 @@ fn metrics(dpi: u32) -> LayoutMetrics {
         footer_top: win32::scale(550, dpi),
         hint_top: win32::scale(574, dpi),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Placement {
+    id: i32,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(test)]
+impl Placement {
+    fn right(&self) -> i32 {
+        self.left + self.width
+    }
+
+    fn bottom(&self) -> i32 {
+        self.top + self.height
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        self.left < other.right()
+            && other.left < self.right()
+            && self.top < other.bottom()
+            && other.top < self.bottom()
+    }
+}
+
+/// Shared content grid for the settings pages: content width between the side
+/// margins plus the three-column and two-column splits with fixed gaps.
+struct ContentGrid {
+    width: i32,
+    right: i32,
+    gap: i32,
+    col_width: i32,
+    half_width: i32,
+    x1: i32,
+    x2: i32,
+    x3: i32,
+    second_x: i32,
+}
+
+fn content_grid(client_width: i32, margin: i32, dpi: u32) -> ContentGrid {
+    let s = |value: i32| win32::scale(value, dpi);
+    let width = (client_width - margin * 2).max(s(200));
+    let gap = s(10);
+    let col_width = ((width - gap * 2) / 3).max(s(150));
+    let half_width = (width - gap) / 2;
+    let x1 = margin;
+    let x2 = x1 + col_width + gap;
+    let x3 = x2 + col_width + gap;
+    ContentGrid {
+        width,
+        right: margin + width,
+        gap,
+        col_width,
+        half_width,
+        x1,
+        x2,
+        x3,
+        second_x: x1 + half_width + gap,
+    }
+}
+
+/// Five equal tabs with a fixed gap, sized from the inner content width.
+fn tab_placements(client_width: i32, margin: i32, dpi: u32) -> [Placement; 5] {
+    let s = |value: i32| win32::scale(value, dpi);
+    let width = (client_width - margin * 2).max(s(200));
+    let gap = s(8);
+    let tab_width = ((width - gap * 4) / 5).max(s(96));
+    let ids = [
+        TAB_LAYOUTS,
+        TAB_AUTOCORRECT,
+        TAB_EXCEPTIONS,
+        TAB_DATA,
+        TAB_MORE,
+    ];
+    let mut tabs = [Placement {
+        id: 0,
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+    }; 5];
+    for (index, id) in ids.into_iter().enumerate() {
+        tabs[index] = Placement {
+            id,
+            left: margin + (tab_width + gap) * index as i32,
+            top: s(16),
+            width: tab_width,
+            height: s(32),
+        };
+    }
+    tabs
+}
+
+fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
+    let s = |value: i32| win32::scale(value, dpi);
+    let x1 = grid.x1;
+    let x2 = grid.second_x;
+    let w = grid.half_width;
+    vec![
+        Placement {
+            id: BTN_THEME,
+            left: x1,
+            top: s(132),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_TRAY,
+            left: x2,
+            top: s(132),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: CHK_UPDATES,
+            left: x1,
+            top: s(174),
+            width: w,
+            height: s(24),
+        },
+        Placement {
+            id: CHK_INSTALL_ON_EXIT,
+            left: x2,
+            top: s(174),
+            width: w,
+            height: s(24),
+        },
+        Placement {
+            id: BTN_CHECK_UPDATES,
+            left: x1,
+            top: s(208),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_COPY_DIAG,
+            left: x2,
+            top: s(208),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_EXPORT_CONFIG,
+            left: x1,
+            top: s(250),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_IMPORT_CONFIG,
+            left: x2,
+            top: s(250),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_OPEN_DATA,
+            left: x1,
+            top: s(292),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_OPEN_CONFIG,
+            left: x2,
+            top: s(292),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_OPEN_LOG,
+            left: x1,
+            top: s(334),
+            width: w,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_RESET_CONFIG,
+            left: x2,
+            top: s(334),
+            width: w,
+            height: s(32),
+        },
+    ]
+}
+
+fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
+    let s = |value: i32| win32::scale(value, dpi);
+    let add_width = s(140);
+    let edit_width = (grid.half_width - add_width - grid.gap).max(0);
+    vec![
+        Placement {
+            id: BTN_DATA_HISTORY,
+            left: grid.x1,
+            top: s(132),
+            width: grid.col_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_DATA_RULES,
+            left: grid.x2,
+            top: s(132),
+            width: grid.col_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_DATA_WORDS,
+            left: grid.x3,
+            top: s(132),
+            width: grid.col_width,
+            height: s(32),
+        },
+        Placement {
+            id: LIST_DATA,
+            left: grid.x1 + 1,
+            top: s(172),
+            width: grid.width - 2,
+            height: s(274),
+        },
+        Placement {
+            id: BTN_DATA_ACTION,
+            left: grid.x1,
+            top: s(454),
+            width: grid.half_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_DATA_DELETE,
+            left: grid.second_x,
+            top: s(454),
+            width: grid.half_width,
+            height: s(32),
+        },
+        Placement {
+            id: EDIT_DATA_WORD,
+            left: grid.x1,
+            top: s(454),
+            width: edit_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_DATA_ADD,
+            left: grid.x1 + edit_width + grid.gap,
+            top: s(454),
+            width: add_width,
+            height: s(32),
+        },
+    ]
 }
 
 pub fn create(app: &mut App) -> anyhow::Result<HWND> {
@@ -229,6 +502,30 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
 
     apply_control_theme(list);
 
+    let data_list = unsafe {
+        CreateWindowExW(
+            0,
+            list_class.as_ptr(),
+            null(),
+            list_style,
+            0,
+            0,
+            100,
+            100,
+            hwnd,
+            LIST_DATA as usize as HMENU,
+            hinstance,
+            null(),
+        )
+    };
+    if data_list.is_null() {
+        return Err(anyhow::anyhow!(
+            "не удалось создать список данных: {}",
+            win32::last_error_text()
+        ));
+    }
+    apply_control_theme(data_list);
+
     let process_style = WS_CHILD
         | WS_VISIBLE
         | WS_VSCROLL
@@ -311,7 +608,8 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (TAB_LAYOUTS, "Раскладки"),
         (TAB_AUTOCORRECT, "Автокоррекция"),
         (TAB_EXCEPTIONS, "Исключения"),
-        (TAB_MORE, "Интерфейс и обновления"),
+        (TAB_DATA, "Слова и история"),
+        (TAB_MORE, "Интерфейс"),
     ] {
         create_button(
             hwnd,
@@ -363,6 +661,17 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (BTN_OPEN_CONFIG, "Открыть config.json"),
         (BTN_ADD_PROCESS, "Добавить программу…"),
         (BTN_REFRESH_PROCESSES, "Обновить список"),
+        (BTN_DATA_HISTORY, "История"),
+        (BTN_DATA_RULES, "Правила"),
+        (BTN_DATA_WORDS, "Свои слова"),
+        (BTN_DATA_DELETE, "Удалить"),
+        (BTN_DATA_ACTION, "В исключения"),
+        (BTN_DATA_ADD, "Добавить слово"),
+        (BTN_EXPORT_CONFIG, "Экспорт config.json"),
+        (BTN_IMPORT_CONFIG, "Импорт config.json"),
+        (BTN_RESET_CONFIG, "Сбросить настройки"),
+        (BTN_OPEN_LOG, "Открыть журнал"),
+        (BTN_COPY_DIAG, "Копировать диагностику"),
     ] {
         create_button(
             hwnd,
@@ -402,6 +711,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
             | ES_AUTOVSCROLL as u32
             | ES_WANTRETURN as u32,
     )?;
+    create_edit(hwnd, hinstance, EDIT_DATA_WORD, single_line_edit())?;
 
     apply_fonts(hwnd, app);
     layout_controls(hwnd, app);
@@ -433,9 +743,11 @@ pub fn apply_control_themes(app: &App) {
     for id in [
         LIST_ID,
         LIST_PROCESSES,
+        LIST_DATA,
         EDIT_PAUSE,
         EDIT_UNDO,
         EDIT_EXCEPTION_WORDS,
+        EDIT_DATA_WORD,
     ] {
         let control = unsafe { GetDlgItem(app.settings, id) };
         if !control.is_null() {
@@ -515,6 +827,7 @@ fn apply_fonts(hwnd: HWND, app: &App) {
     let ids = [
         LIST_ID,
         LIST_PROCESSES,
+        LIST_DATA,
         BTN_ASSIGN,
         BTN_RESET,
         BTN_REFRESH,
@@ -523,6 +836,7 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         TAB_LAYOUTS,
         TAB_AUTOCORRECT,
         TAB_EXCEPTIONS,
+        TAB_DATA,
         TAB_MORE,
         CHK_EARLY,
         CHK_TYPOS,
@@ -556,6 +870,18 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_OPEN_CONFIG,
         BTN_ADD_PROCESS,
         BTN_REFRESH_PROCESSES,
+        BTN_DATA_HISTORY,
+        BTN_DATA_RULES,
+        BTN_DATA_WORDS,
+        BTN_DATA_DELETE,
+        BTN_DATA_ACTION,
+        BTN_DATA_ADD,
+        EDIT_DATA_WORD,
+        BTN_EXPORT_CONFIG,
+        BTN_IMPORT_CONFIG,
+        BTN_RESET_CONFIG,
+        BTN_OPEN_LOG,
+        BTN_COPY_DIAG,
     ];
     unsafe {
         for id in ids {
@@ -588,12 +914,24 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     let dpi = app.dpi;
     let m = metrics(dpi);
     let s = |value: i32| win32::scale(value, dpi);
-    let width = (client.right - m.margin * 2).max(s(200));
-    let right = m.margin + width;
+    let grid = content_grid(client.right, m.margin, dpi);
+    let width = grid.width;
+    let right = grid.right;
     let place = |id: i32, x: i32, y: i32, w: i32, h: i32| unsafe {
         let control = GetDlgItem(hwnd, id);
         if !control.is_null() {
             MoveWindow(control, x, y, w, h, 1);
+        }
+    };
+    let place_all = |placements: &[Placement]| {
+        for placement in placements {
+            place(
+                placement.id,
+                placement.left,
+                placement.top,
+                placement.width,
+                placement.height,
+            );
         }
     };
 
@@ -652,20 +990,16 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
         m.checkbox_height,
     );
 
-    // Tab bar.
-    let tab_y = s(16);
-    place(TAB_LAYOUTS, m.margin, tab_y, s(130), s(32));
-    place(TAB_AUTOCORRECT, m.margin + s(138), tab_y, s(170), s(32));
-    place(TAB_EXCEPTIONS, m.margin + s(316), tab_y, s(140), s(32));
-    place(TAB_MORE, m.margin + s(464), tab_y, s(240), s(32));
+    // Tab bar: five equal tabs with gaps, sized from the client width.
+    place_all(&tab_placements(client.right, m.margin, dpi));
 
     // Autocorrection page: a three-column grid with a fixed gap, so buttons
     // and checkboxes never touch or overlap at any DPI.
-    let gap = s(10);
-    let col_width = ((width - gap * 2) / 3).max(s(150));
-    let x1 = m.margin;
-    let x2 = x1 + col_width + gap;
-    let x3 = x2 + col_width + gap;
+    let gap = grid.gap;
+    let col_width = grid.col_width;
+    let x1 = grid.x1;
+    let x2 = grid.x2;
+    let x3 = grid.x3;
     place(CHK_EARLY, x1, s(132), col_width, s(24));
     place(CHK_TYPOS, x2, s(132), col_width, s(24));
     place(CHK_DOUBLE_CAPS, x3, s(132), col_width, s(24));
@@ -729,15 +1063,21 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
 
     // Interface and updates page: the same gap grid as the autocorrection
     // page, so paired buttons never touch or overlap at any DPI.
-    let half_width = (width - gap) / 2;
-    let second_x = x1 + half_width + gap;
-    place(BTN_THEME, x1, s(132), half_width, s(32));
-    place(BTN_TRAY, second_x, s(132), half_width, s(32));
-    place(CHK_UPDATES, x1, s(194), half_width, s(24));
-    place(CHK_INSTALL_ON_EXIT, second_x, s(194), half_width, s(24));
-    place(BTN_CHECK_UPDATES, x1, s(286), half_width, s(32));
-    place(BTN_OPEN_DATA, x1, s(330), half_width, s(32));
-    place(BTN_OPEN_CONFIG, second_x, s(330), half_width, s(32));
+    place_all(&more_page_placements(&grid, dpi));
+
+    // Words and history page: mode buttons, owner-drawn list, action row.
+    place_all(&data_page_placements(&grid, dpi));
+    unsafe {
+        let data_list = GetDlgItem(hwnd, LIST_DATA);
+        if !data_list.is_null() {
+            windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
+                data_list,
+                LB_SETITEMHEIGHT,
+                0,
+                s(32) as isize,
+            );
+        }
+    }
 
     update_buttons(app);
 }
@@ -783,11 +1123,25 @@ fn page_entries() -> Vec<(i32, u8)> {
         (CHK_INSTALL_ON_EXIT, PAGE_MORE),
         (BTN_OPEN_DATA, PAGE_MORE),
         (BTN_OPEN_CONFIG, PAGE_MORE),
+        (BTN_EXPORT_CONFIG, PAGE_MORE),
+        (BTN_IMPORT_CONFIG, PAGE_MORE),
+        (BTN_RESET_CONFIG, PAGE_MORE),
+        (BTN_OPEN_LOG, PAGE_MORE),
+        (BTN_COPY_DIAG, PAGE_MORE),
+        (LIST_DATA, PAGE_DATA),
+        (BTN_DATA_HISTORY, PAGE_DATA),
+        (BTN_DATA_RULES, PAGE_DATA),
+        (BTN_DATA_WORDS, PAGE_DATA),
+        (BTN_DATA_DELETE, PAGE_DATA),
+        (BTN_DATA_ACTION, PAGE_DATA),
+        (EDIT_DATA_WORD, PAGE_DATA),
+        (BTN_DATA_ADD, PAGE_DATA),
     ];
     entries.extend([
         (TAB_LAYOUTS, u8::MAX),
         (TAB_AUTOCORRECT, u8::MAX),
         (TAB_EXCEPTIONS, u8::MAX),
+        (TAB_DATA, u8::MAX),
         (TAB_MORE, u8::MAX),
     ]);
     entries
@@ -816,6 +1170,8 @@ fn refresh_page(app: &mut App) {
         fill_process_controls(app);
     } else if page == PAGE_MORE {
         fill_more_controls(app);
+    } else if page == PAGE_DATA {
+        fill_data_controls(app);
     }
     update_buttons(app);
 }
@@ -1197,6 +1553,240 @@ fn fill_more_controls(app: &mut App) {
     }
 }
 
+fn list_send(list: HWND, message: u32, wparam: usize, lparam: isize) -> isize {
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(list, message, wparam, lparam)
+    }
+}
+
+fn selected_data_index(app: &App) -> Option<usize> {
+    let hwnd = app.settings;
+    if hwnd.is_null() {
+        return None;
+    }
+    let list = unsafe { GetDlgItem(hwnd, LIST_DATA) };
+    if list.is_null() {
+        return None;
+    }
+    let selected = list_send(list, LB_GETCURSEL, 0, 0);
+    if selected >= 0 {
+        Some(selected as usize)
+    } else {
+        None
+    }
+}
+
+fn data_items(app: &App) -> Vec<String> {
+    match app.settings_data_mode {
+        DATA_HISTORY => {
+            let mut pairs = history::recent(500);
+            pairs.reverse();
+            pairs
+                .into_iter()
+                .map(|pair| format!("{}  →  {}", pair.from, pair.to))
+                .collect()
+        }
+        DATA_RULES => app
+            .config
+            .rules
+            .layout_rules
+            .iter()
+            .map(|(word, target)| {
+                let lower = target.to_ascii_lowercase();
+                let label = match lower.as_str() {
+                    "ru" => "русская",
+                    "en" => "английская",
+                    other => other,
+                };
+                format!("{word}  →  {label}")
+            })
+            .collect(),
+        _ => app.config.rules.custom_words.clone(),
+    }
+}
+
+fn fill_data_controls(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let hwnd = app.settings;
+    let mode = app.settings_data_mode;
+    for (id, label, active) in [
+        (BTN_DATA_HISTORY, "История", mode == DATA_HISTORY),
+        (BTN_DATA_RULES, "Правила", mode == DATA_RULES),
+        (BTN_DATA_WORDS, "Свои слова", mode == DATA_WORDS),
+    ] {
+        set_control_text(
+            hwnd,
+            id,
+            &if active {
+                format!("• {label}")
+            } else {
+                label.to_string()
+            },
+        );
+    }
+    let show_words = mode == DATA_WORDS;
+    let show_action = mode == DATA_HISTORY;
+    for (id, visible) in [
+        (EDIT_DATA_WORD, show_words),
+        (BTN_DATA_ADD, show_words),
+        (BTN_DATA_ACTION, show_action),
+    ] {
+        let control = unsafe { GetDlgItem(hwnd, id) };
+        if !control.is_null() {
+            unsafe {
+                ShowWindow(control, if visible { SW_SHOW } else { SW_HIDE });
+            }
+        }
+    }
+    let list = unsafe { GetDlgItem(hwnd, LIST_DATA) };
+    if list.is_null() {
+        return;
+    }
+    list_send(list, LB_RESETCONTENT, 0, 0);
+    for item in data_items(app) {
+        let text = win32::to_wide(&item);
+        list_send(list, LB_ADDSTRING, 0, text.as_ptr() as isize);
+    }
+}
+
+fn list_item_text(list: HWND, index: u32) -> String {
+    let length = list_send(list, LB_GETTEXTLEN, index as usize, 0);
+    if length <= 0 {
+        return String::new();
+    }
+    let mut buffer = vec![0u16; length as usize + 1];
+    list_send(
+        list,
+        LB_GETTEXT,
+        index as usize,
+        buffer.as_mut_ptr() as isize,
+    );
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
+}
+
+fn refresh_data_view(app: &mut App) {
+    refresh_page(app);
+    if !app.settings.is_null() {
+        unsafe {
+            win32::invalidate(app.settings);
+        }
+    }
+}
+
+fn switch_data_mode(app: &mut App, mode: u8) {
+    if app.settings_data_mode == mode {
+        return;
+    }
+    app.settings_data_mode = mode;
+    refresh_data_view(app);
+}
+
+fn delete_selected_data(app: &mut App) {
+    let Some(index) = selected_data_index(app) else {
+        app.set_status("Выберите запись в списке.", true);
+        return;
+    };
+    match app.settings_data_mode {
+        DATA_HISTORY => {
+            let mut pairs = history::recent(500);
+            pairs.reverse();
+            let Some(pair) = pairs.get(index).cloned() else {
+                return;
+            };
+            match history::remove(&pair) {
+                Ok(()) => {
+                    app.set_status(
+                        format!("Удалено из истории: {} → {}", pair.from, pair.to),
+                        false,
+                    );
+                    refresh_data_view(app);
+                }
+                Err(error) => {
+                    app.set_status(format!("Не удалось обновить историю: {error}"), true);
+                }
+            }
+        }
+        DATA_RULES => {
+            let key = app.config.rules.layout_rules.keys().nth(index).cloned();
+            let Some(key) = key else {
+                return;
+            };
+            app.config.rules.layout_rules.remove(&key);
+            app.persist_settings(&format!("Правило для «{key}» удалено."));
+        }
+        _ => {
+            if index >= app.config.rules.custom_words.len() {
+                return;
+            }
+            let word = app.config.rules.custom_words.remove(index);
+            app.persist_settings(&format!("Слово «{word}» удалено."));
+        }
+    }
+}
+
+fn add_history_to_exceptions(app: &mut App) {
+    let Some(index) = selected_data_index(app) else {
+        app.set_status("Выберите запись в истории.", true);
+        return;
+    };
+    let mut pairs = history::recent(500);
+    pairs.reverse();
+    let Some(pair) = pairs.get(index).cloned() else {
+        return;
+    };
+    let before = app.config.exceptions.words.len();
+    app.config.exceptions.add_word(&pair.from);
+    if app.config.exceptions.words.len() == before {
+        app.set_status(
+            format!("Слово «{}» уже есть в исключениях.", pair.from),
+            false,
+        );
+        return;
+    }
+    app.persist_settings(&format!("Слово «{}» добавлено в исключения.", pair.from));
+}
+
+fn add_custom_word(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let hwnd = app.settings;
+    let raw = field_text(hwnd, EDIT_DATA_WORD);
+    let word = raw.trim();
+    if word.is_empty() {
+        app.set_status("Введите слово для добавления.", true);
+        return;
+    }
+    let normalized = dictionary::normalize(word);
+    if !normalized
+        .chars()
+        .all(|ch| ch.is_alphabetic() || ch == '\'')
+    {
+        app.set_status("Слово может содержать только буквы и апостроф.", true);
+        return;
+    }
+    if app
+        .config
+        .rules
+        .custom_words
+        .iter()
+        .any(|entry| dictionary::normalize(entry) == normalized)
+    {
+        app.set_status(format!("Слово «{word}» уже добавлено."), false);
+        return;
+    }
+    let word = word.to_string();
+    app.config.rules.custom_words.push(word.clone());
+    set_control_text(hwnd, EDIT_DATA_WORD, "");
+    app.persist_settings(&format!("Слово «{word}» добавлено."));
+}
+
 fn split_list(text: &str) -> Vec<String> {
     text.split(['\n', '\r', ',', ';'])
         .map(str::trim)
@@ -1357,6 +1947,260 @@ fn open_config(app: &mut App) {
     }
 }
 
+fn dialog_path(file: &[u16]) -> Option<PathBuf> {
+    let length = file
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(file.len());
+    if length == 0 {
+        None
+    } else {
+        Some(PathBuf::from(String::from_utf16_lossy(&file[..length])))
+    }
+}
+
+fn choose_config_export_path(hwnd: HWND) -> Option<PathBuf> {
+    let mut file = vec![0u16; 1024];
+    for (slot, unit) in file.iter_mut().zip("config.json".encode_utf16()) {
+        *slot = unit;
+    }
+    let filter = win32::to_wide("Настройки MyKeySwitch (*.json)\0*.json\0Все файлы (*.*)\0*.*\0");
+    let title = win32::to_wide("Экспорт настроек MyKeySwitch");
+    let extension = win32::to_wide("json");
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        lpstrDefExt: extension.as_ptr(),
+        Flags: OFN_EXPLORER
+            | OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
+        return None;
+    }
+    dialog_path(&file)
+}
+
+fn choose_config_import_path(hwnd: HWND) -> Option<PathBuf> {
+    let mut file = vec![0u16; 1024];
+    let filter = win32::to_wide("Настройки MyKeySwitch (*.json)\0*.json\0Все файлы (*.*)\0*.*\0");
+    let title = win32::to_wide("Импорт настроек MyKeySwitch");
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: file.as_mut_ptr(),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        Flags: OFN_EXPLORER
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        return None;
+    }
+    dialog_path(&file)
+}
+
+fn export_config(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let Some(path) = choose_config_export_path(app.settings) else {
+        return;
+    };
+    let text = match serde_json::to_string_pretty(&app.config) {
+        Ok(text) => text,
+        Err(error) => {
+            app.set_status(format!("Не удалось подготовить экспорт: {error}"), true);
+            return;
+        }
+    };
+    match std::fs::write(&path, text) {
+        Ok(()) => app.set_status(
+            format!("Настройки экспортированы: {}", path.display()),
+            false,
+        ),
+        Err(error) => app.set_status(format!("Не удалось записать файл: {error}"), true),
+    }
+}
+
+fn backup_config_file() -> Result<Option<PathBuf>, String> {
+    let path = Config::path();
+    if !path.exists() {
+        return Ok(None);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let backup = path.with_file_name(format!("config.json.bak-{stamp}"));
+    std::fs::copy(&path, &backup)
+        .map_err(|error| format!("Не удалось сохранить резервную копию config.json: {error}"))?;
+    Ok(Some(backup))
+}
+
+fn replace_config(app: &mut App, replacement: Config, action: &str) {
+    let backup = match backup_config_file() {
+        Ok(backup) => backup,
+        Err(error) => {
+            app.set_status(error, true);
+            return;
+        }
+    };
+    if let Err(error) = replacement.save_to_path(&Config::path()) {
+        app.set_status(format!("Не удалось сохранить настройки: {error:#}"), true);
+        return;
+    }
+    app.config = replacement;
+    app.reregister_hotkeys();
+    app.apply_theme();
+    app.sync_autocorrect();
+    app.update_tray(true);
+    if !app.hotkey_errors.is_empty() {
+        app.report_hotkey_errors();
+    } else {
+        let message = match backup {
+            Some(path) => format!("{action} Прежний config.json сохранён: {}", path.display()),
+            None => action.to_string(),
+        };
+        app.set_status(message, false);
+    }
+    if !app.settings.is_null() {
+        refresh(app);
+    }
+}
+
+fn import_config(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let Some(path) = choose_config_import_path(app.settings) else {
+        return;
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            app.set_status(format!("Не удалось прочитать файл: {error}"), true);
+            return;
+        }
+    };
+    let replacement = match Config::parse_import(&text) {
+        Ok(config) => config,
+        Err(error) => {
+            app.set_status(format!("Импорт отклонён: {error:#}"), true);
+            return;
+        }
+    };
+    replace_config(app, replacement, "Настройки импортированы.");
+}
+
+fn reset_config(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let text = win32::to_wide(
+        "Сбросить все настройки MyKeySwitch?\n\nТекущий config.json будет сохранён в резервную копию. История исправлений не удаляется.",
+    );
+    let caption = win32::to_wide("MyKeySwitch");
+    let answer = unsafe {
+        MessageBoxW(
+            app.settings,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION,
+        )
+    };
+    if answer != IDYES {
+        return;
+    }
+    replace_config(
+        app,
+        Config::default(),
+        "Настройки сброшены к значениям по умолчанию.",
+    );
+}
+
+fn open_log(app: &mut App) {
+    let path = crate::log::log_path();
+    if !path.exists() {
+        crate::log::info("log opened from settings");
+    }
+    match std::process::Command::new("notepad.exe").arg(&path).spawn() {
+        Ok(_) => app.set_status(format!("Открыт {}", path.display()), false),
+        Err(error) => app.set_status(format!("Не удалось открыть журнал: {error}"), true),
+    }
+}
+
+fn diagnostics_text(app: &App) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("MyKeySwitch {}", env!("CARGO_PKG_VERSION")));
+    lines.push(format!("Раскладок Windows: {}", app.layouts.len()));
+    for layout in &app.layouts {
+        lines.push(format!(
+            "  - {} — {} (langid 0x{:04X}, язык/страна: {})",
+            layout.klid,
+            layout.name,
+            layout.langid,
+            layout.country.as_deref().unwrap_or("?")
+        ));
+    }
+    lines.push(format!(
+        "Автозапуск: {}",
+        if autostart::is_enabled() {
+            "включён"
+        } else {
+            "выключен"
+        }
+    ));
+    lines.push(format!(
+        "Автокоррекция: {}",
+        if app.config.autocorrect.enabled {
+            "включена"
+        } else {
+            "выключена"
+        }
+    ));
+    lines.push(format!(
+        "Перехват клавиатуры: {}",
+        if crate::input::is_running() {
+            "работает"
+        } else {
+            "не установлен"
+        }
+    ));
+    lines.push(format!("История исправлений: записей {}", history::count()));
+    lines.push(format!("config.json: {}", Config::path().display()));
+    lines.push(format!("Журнал: {}", crate::log::log_path().display()));
+    if app.hotkey_errors.is_empty() {
+        lines.push("Ошибки регистрации сочетаний: нет".to_string());
+    } else {
+        for (klid, error) in &app.hotkey_errors {
+            lines.push(format!("Ошибка сочетания {klid}: {error}"));
+        }
+    }
+    lines.join("\n")
+}
+
+fn copy_diagnostics(app: &mut App) {
+    let text = diagnostics_text(app);
+    if crate::selection::write_clipboard_text(&text) {
+        app.set_status("Диагностика скопирована в буфер обмена.", false);
+    } else {
+        app.set_status("Не удалось скопировать диагностику в буфер обмена.", true);
+    }
+}
+
 fn begin_action_capture(app: &mut App, action: ActionKey) {
     app.begin_action_capture(action);
 }
@@ -1374,6 +2218,8 @@ pub fn on_show(app: &mut App) {
     unsafe {
         let id = if app.settings_page == PAGE_EXCEPTIONS {
             LIST_PROCESSES
+        } else if app.settings_page == PAGE_DATA {
+            LIST_DATA
         } else {
             LIST_ID
         };
@@ -1463,6 +2309,8 @@ fn update_buttons(app: &mut App) {
     let capture = app.capture_active;
     let has_selection = app.selected_klid.is_some();
     let has_hotkey = app.selected_hotkey().is_some();
+    let has_data_selection = selected_data_index(app).is_some();
+    let data_mode = app.settings_data_mode;
 
     unsafe {
         let controls = [
@@ -1505,12 +2353,54 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, CHK_INSTALL_ON_EXIT),
             GetDlgItem(hwnd, BTN_OPEN_DATA),
             GetDlgItem(hwnd, BTN_OPEN_CONFIG),
+            GetDlgItem(hwnd, LIST_DATA),
+            GetDlgItem(hwnd, BTN_DATA_HISTORY),
+            GetDlgItem(hwnd, BTN_DATA_RULES),
+            GetDlgItem(hwnd, BTN_DATA_WORDS),
+            GetDlgItem(hwnd, BTN_DATA_DELETE),
+            GetDlgItem(hwnd, BTN_DATA_ACTION),
+            GetDlgItem(hwnd, BTN_DATA_ADD),
+            GetDlgItem(hwnd, EDIT_DATA_WORD),
+            GetDlgItem(hwnd, BTN_EXPORT_CONFIG),
+            GetDlgItem(hwnd, BTN_IMPORT_CONFIG),
+            GetDlgItem(hwnd, BTN_RESET_CONFIG),
+            GetDlgItem(hwnd, BTN_OPEN_LOG),
+            GetDlgItem(hwnd, BTN_COPY_DIAG),
         ];
         for control in controls {
             if !control.is_null() {
                 EnableWindow(control, if capture { 0 } else { 1 });
                 win32::invalidate(control);
             }
+        }
+        let data_delete = GetDlgItem(hwnd, BTN_DATA_DELETE);
+        if !data_delete.is_null() {
+            EnableWindow(
+                data_delete,
+                if has_data_selection && !capture { 1 } else { 0 },
+            );
+        }
+        let data_action = GetDlgItem(hwnd, BTN_DATA_ACTION);
+        if !data_action.is_null() {
+            EnableWindow(
+                data_action,
+                if data_mode == DATA_HISTORY && has_data_selection && !capture {
+                    1
+                } else {
+                    0
+                },
+            );
+        }
+        let data_add = GetDlgItem(hwnd, BTN_DATA_ADD);
+        if !data_add.is_null() {
+            EnableWindow(
+                data_add,
+                if data_mode == DATA_WORDS && !capture {
+                    1
+                } else {
+                    0
+                },
+            );
         }
         if !assign.is_null() {
             EnableWindow(assign, if has_selection && !capture { 1 } else { 0 });
@@ -1617,6 +2507,7 @@ fn paint(app: &mut App, hwnd: HWND) {
             PAGE_AUTOCORRECT => paint_autocorrect(app, hdc, &m, text_right),
             PAGE_EXCEPTIONS => paint_exceptions(app, hdc, &m, text_right),
             PAGE_MORE => paint_more(app, hdc, &m, text_right),
+            PAGE_DATA => paint_data(app, hdc, &m, text_right),
             _ => paint_layouts(app, hdc, &m, &client),
         }
 
@@ -1902,19 +2793,19 @@ fn paint_more(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         header.bottom = s(126);
         win32::draw_text(
             hdc,
-            "Светлая или тёмная тема, индикатор раскладки в трее и тихие обновления.",
+            "Тема, трей, обновления, резервные копии и диагностика. Настройки сохраняются автоматически.",
             header,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             app.body_font,
             theme::text_muted(),
         );
 
-        let label = |text: &str, left: i32, top: i32, width: i32| {
+        let label = |text: &str, top: i32| {
             let rect = RECT {
-                left,
-                top,
-                right: left + width,
-                bottom: top + s(22),
+                left: m.margin,
+                top: s(top),
+                right,
+                bottom: s(top) + s(22),
             };
             win32::draw_text(
                 hdc,
@@ -1925,29 +2816,67 @@ fn paint_more(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
                 theme::text_muted(),
             );
         };
-        label(
-            "Настройки сохраняются автоматически.",
-            m.margin,
-            s(164),
-            right - m.margin,
-        );
-        label(
-            &format!("Репозиторий обновлений: {UPDATE_REPO}"),
-            m.margin,
-            s(226),
-            right - m.margin,
-        );
+        label(&format!("Репозиторий обновлений: {UPDATE_REPO}"), 378);
         label(
             "Проверка идёт в фоне; установщик скачивается и проверяется по SHA-256.",
-            m.margin,
-            s(258),
-            right - m.margin,
+            404,
         );
         label(
             "История исправлений хранится локально в %LOCALAPPDATA%\\MyKeySwitch.",
-            m.margin,
-            s(382),
-            right - m.margin,
+            430,
+        );
+        label(
+            "Экспорт, импорт и сброс сохраняют резервную копию текущего config.json.",
+            456,
+        );
+        label(
+            "Журнал: %LOCALAPPDATA%\\MyKeySwitch\\logs\\MyKeySwitch.log",
+            482,
+        );
+    }
+}
+
+fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
+    unsafe {
+        let dpi = app.dpi;
+        let s = |value: i32| win32::scale(value, dpi);
+        let mut header = RECT {
+            left: m.margin,
+            top: s(78),
+            right,
+            bottom: s(104),
+        };
+        let (title, subtitle) = match app.settings_data_mode {
+            DATA_HISTORY => (
+                "История исправлений",
+                "Последние пары «было → стало». Выберите запись, чтобы удалить её или добавить исходное слово в исключения.",
+            ),
+            DATA_RULES => (
+                "Правила раскладки",
+                "Запомненные двойным нажатием клавиши исправления. Выберите строку и нажмите «Удалить».",
+            ),
+            _ => (
+                "Свои слова",
+                "Слова, которые автокоррекция считает известными. Введите слово и нажмите «Добавить слово».",
+            ),
+        };
+        win32::draw_text(
+            hdc,
+            title,
+            header,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            app.heading_font,
+            theme::text(),
+        );
+        header.top = s(104);
+        header.bottom = s(126);
+        win32::draw_text(
+            hdc,
+            subtitle,
+            header,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            app.body_font,
+            theme::text_muted(),
         );
     }
 }
@@ -1956,6 +2885,7 @@ fn draw_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     match dis.CtlType {
         ODT_LISTBOX => match dis.CtlID as i32 {
             LIST_ID => draw_list_item(app, dis),
+            LIST_DATA => draw_data_item(app, dis),
             LIST_PROCESSES => draw_process_item(app, dis),
             _ => false,
         },
@@ -1975,7 +2905,7 @@ fn draw_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
 fn is_tab(id: i32) -> bool {
     matches!(
         id,
-        TAB_LAYOUTS | TAB_AUTOCORRECT | TAB_EXCEPTIONS | TAB_MORE
+        TAB_LAYOUTS | TAB_AUTOCORRECT | TAB_EXCEPTIONS | TAB_DATA | TAB_MORE
     )
 }
 
@@ -2004,6 +2934,7 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
         TAB_LAYOUTS => app.settings_page == PAGE_LAYOUTS,
         TAB_AUTOCORRECT => app.settings_page == PAGE_AUTOCORRECT,
         TAB_EXCEPTIONS => app.settings_page == PAGE_EXCEPTIONS,
+        TAB_DATA => app.settings_page == PAGE_DATA,
         TAB_MORE => app.settings_page == PAGE_MORE,
         _ => false,
     };
@@ -2201,6 +3132,65 @@ fn draw_list_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
             if error.is_some() { error_color } else { muted },
         );
 
+        if focused {
+            let focus = RECT {
+                left: row.left + 1,
+                top: row.top + 1,
+                right: row.right - 1,
+                bottom: row.bottom - 1,
+            };
+            DrawFocusRect(dis.hDC, &focus);
+        }
+    }
+    true
+}
+
+fn draw_data_item(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
+    if dis.CtlID != LIST_DATA as u32 {
+        return false;
+    }
+    if dis.itemID == u32::MAX {
+        return true;
+    }
+    let selected = dis.itemState & ODS_SELECTED != 0;
+    let focused = dis.itemState & ODS_FOCUS != 0;
+    let row = dis.rcItem;
+    let dpi = app.dpi;
+    let text = list_item_text(dis.hwndItem, dis.itemID);
+    unsafe {
+        theme::fill(
+            dis.hDC,
+            &row,
+            if selected {
+                theme::accent()
+            } else {
+                theme::surface()
+            },
+        );
+        if !selected {
+            let line = RECT {
+                left: row.left,
+                top: row.bottom - 1,
+                right: row.right,
+                bottom: row.bottom,
+            };
+            theme::fill(dis.hDC, &line, theme::row_line());
+        }
+        let mut text_rect = row;
+        text_rect.left += win32::scale(10, dpi);
+        text_rect.right -= win32::scale(10, dpi);
+        win32::draw_text(
+            dis.hDC,
+            &text,
+            text_rect,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            app.body_font,
+            if selected {
+                theme::accent_text()
+            } else {
+                theme::text()
+            },
+        );
         if focused {
             let focus = RECT {
                 left: row.left + 1,
@@ -2601,6 +3591,10 @@ unsafe extern "system" fn settings_wndproc(
                     LBN_DBLCLK => app.begin_capture(),
                     _ => {}
                 }
+            } else if id == LIST_DATA {
+                if code == LBN_SELCHANGE {
+                    update_buttons(app);
+                }
             } else if id == LIST_PROCESSES {
                 // Rows are toggled by the list subclass and keyboard.
             } else if code == BN_CLICKED {
@@ -2608,6 +3602,7 @@ unsafe extern "system" fn settings_wndproc(
                     TAB_LAYOUTS => switch_page(app, PAGE_LAYOUTS),
                     TAB_AUTOCORRECT => switch_page(app, PAGE_AUTOCORRECT),
                     TAB_EXCEPTIONS => switch_page(app, PAGE_EXCEPTIONS),
+                    TAB_DATA => switch_page(app, PAGE_DATA),
                     TAB_MORE => switch_page(app, PAGE_MORE),
                     BTN_ASSIGN => app.begin_capture(),
                     BTN_RESET => app.reset_selected_hotkey(),
@@ -2629,6 +3624,17 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_OPEN_CONFIG => open_config(app),
                     BTN_ADD_PROCESS => add_process_from_explorer(app),
                     BTN_REFRESH_PROCESSES => reload_processes(app),
+                    BTN_DATA_HISTORY => switch_data_mode(app, DATA_HISTORY),
+                    BTN_DATA_RULES => switch_data_mode(app, DATA_RULES),
+                    BTN_DATA_WORDS => switch_data_mode(app, DATA_WORDS),
+                    BTN_DATA_DELETE => delete_selected_data(app),
+                    BTN_DATA_ACTION => add_history_to_exceptions(app),
+                    BTN_DATA_ADD => add_custom_word(app),
+                    BTN_EXPORT_CONFIG => export_config(app),
+                    BTN_IMPORT_CONFIG => import_config(app),
+                    BTN_RESET_CONFIG => reset_config(app),
+                    BTN_OPEN_LOG => open_log(app),
+                    BTN_COPY_DIAG => copy_diagnostics(app),
                     BTN_MANUAL_KEY => begin_action_capture(app, ActionKey::Manual),
                     BTN_UNDO_KEY => begin_action_capture(app, ActionKey::Undo),
                     BTN_SUSPEND_KEY => begin_action_capture(app, ActionKey::Suspend),
@@ -2711,4 +3717,190 @@ pub fn is_message_for_settings(hwnd: HWND, message: &mut MSG) -> bool {
         return false;
     }
     unsafe { IsDialogMessageW(hwnd, message as *const MSG) != 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEST_DPIS: [u32; 3] = [96, 120, 144];
+
+    fn client_width(dpi: u32) -> i32 {
+        win32::scale(CLIENT_WIDTH, dpi)
+    }
+
+    fn client_height(dpi: u32) -> i32 {
+        win32::scale(CLIENT_HEIGHT, dpi)
+    }
+
+    fn assert_inside(label: &str, placements: &[Placement], dpi: u32) {
+        let max_x = client_width(dpi);
+        let max_y = client_height(dpi);
+        for control in placements {
+            assert!(
+                control.left >= 0 && control.top >= 0,
+                "{label}: {:?} starts outside the client area",
+                control
+            );
+            assert!(
+                control.right() <= max_x,
+                "{label}: {:?} exceeds client width {max_x}",
+                control
+            );
+            assert!(
+                control.bottom() <= max_y,
+                "{label}: {:?} exceeds client height {max_y}",
+                control
+            );
+            assert!(
+                control.width > 0 && control.height > 0,
+                "{label}: {:?} has no area",
+                control
+            );
+        }
+    }
+
+    fn assert_no_overlap(label: &str, placements: &[Placement]) {
+        for (index, first) in placements.iter().enumerate() {
+            for second in placements.iter().skip(index + 1) {
+                assert!(
+                    !first.overlaps(second),
+                    "{label}: {:?} overlaps {:?}",
+                    first,
+                    second
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tab_bar_fits_five_equal_tabs_with_gaps_at_supported_dpis() {
+        for dpi in TEST_DPIS {
+            let margin = win32::scale(24, dpi);
+            let tabs = tab_placements(client_width(dpi), margin, dpi);
+            assert_eq!(tabs.len(), 5);
+            assert_eq!(
+                tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+                vec![
+                    TAB_LAYOUTS,
+                    TAB_AUTOCORRECT,
+                    TAB_EXCEPTIONS,
+                    TAB_DATA,
+                    TAB_MORE
+                ]
+            );
+            for pair in tabs.windows(2) {
+                assert_eq!(pair[0].width, pair[1].width, "tabs must be equal width");
+                assert_eq!(
+                    pair[1].left - pair[0].right(),
+                    win32::scale(8, dpi),
+                    "tabs must keep a fixed gap"
+                );
+            }
+            assert_eq!(tabs[0].left, margin);
+            assert_eq!(tabs[4].right(), client_width(dpi) - margin);
+            assert_inside("tab bar", &tabs, dpi);
+            assert_no_overlap("tab bar", &tabs);
+            for tab in tabs {
+                assert!(tab.top >= 0 && tab.bottom() <= win32::scale(78, dpi));
+            }
+        }
+    }
+
+    #[test]
+    fn tab_bar_uses_extra_width_without_overlap() {
+        for dpi in TEST_DPIS {
+            let margin = win32::scale(24, dpi);
+            let wider = client_width(dpi) + win32::scale(120, dpi);
+            let tabs = tab_placements(wider, margin, dpi);
+            for pair in tabs.windows(2) {
+                assert_eq!(pair[0].width, pair[1].width);
+                assert_eq!(pair[1].left - pair[0].right(), win32::scale(8, dpi));
+            }
+            assert_eq!(tabs[4].right(), wider - margin);
+        }
+    }
+
+    #[test]
+    fn interface_page_buttons_do_not_overlap_and_leave_room_for_labels() {
+        for dpi in TEST_DPIS {
+            let margin = win32::scale(24, dpi);
+            let grid = content_grid(client_width(dpi), margin, dpi);
+            let placements = more_page_placements(&grid, dpi);
+            assert_eq!(placements.len(), 12);
+            assert_inside("interface page", &placements, dpi);
+            assert_no_overlap("interface page", &placements);
+            let lowest_button = placements
+                .iter()
+                .map(|control| control.bottom())
+                .max()
+                .unwrap_or(0);
+            assert!(
+                lowest_button <= win32::scale(366, dpi),
+                "buttons must stay above the explanatory labels"
+            );
+            assert!(lowest_button < win32::scale(378, dpi));
+        }
+    }
+
+    #[test]
+    fn data_page_controls_do_not_overlap_in_every_mode() {
+        for dpi in TEST_DPIS {
+            let margin = win32::scale(24, dpi);
+            let grid = content_grid(client_width(dpi), margin, dpi);
+            let placements = data_page_placements(&grid, dpi);
+            assert_eq!(placements.len(), 8);
+            assert_inside("data page", &placements, dpi);
+
+            let list = placements
+                .iter()
+                .find(|control| control.id == LIST_DATA)
+                .expect("data list placement");
+            assert_eq!(list.left, margin + 1);
+            assert_eq!(list.width, grid.width - 2);
+
+            for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS] {
+                let visible: Vec<Placement> = placements
+                    .iter()
+                    .copied()
+                    .filter(|control| match control.id {
+                        BTN_DATA_ACTION => mode == DATA_HISTORY,
+                        EDIT_DATA_WORD | BTN_DATA_ADD => mode == DATA_WORDS,
+                        _ => true,
+                    })
+                    .collect();
+                assert_no_overlap(&format!("data page mode {mode} at {dpi} DPI"), &visible);
+                for control in &visible {
+                    if matches!(
+                        control.id,
+                        BTN_DATA_ACTION | BTN_DATA_DELETE | EDIT_DATA_WORD | BTN_DATA_ADD
+                    ) {
+                        assert!(
+                            control.top >= list.bottom() + win32::scale(8, dpi),
+                            "action row must be separated from the list"
+                        );
+                    }
+                }
+            }
+
+            let words_edit = placements
+                .iter()
+                .find(|control| control.id == EDIT_DATA_WORD)
+                .expect("word edit placement");
+            let words_add = placements
+                .iter()
+                .find(|control| control.id == BTN_DATA_ADD)
+                .expect("add word placement");
+            let history_delete = placements
+                .iter()
+                .find(|control| control.id == BTN_DATA_DELETE)
+                .expect("delete placement");
+            assert!(words_edit.width > 0);
+            assert_eq!(
+                history_delete.left - words_add.right(),
+                win32::scale(10, dpi),
+                "edit/add/delete row keeps the standard gap"
+            );
+        }
+    }
 }

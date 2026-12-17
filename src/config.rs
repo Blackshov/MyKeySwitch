@@ -242,6 +242,15 @@ impl Exceptions {
         self.rebuild_cache();
     }
 
+    pub fn add_word(&mut self, word: &str) {
+        let normalized = normalize_word(word);
+        if normalized.is_empty() || self.known_words.contains(&normalized) {
+            return;
+        }
+        self.words.push(word.trim().to_string());
+        self.rebuild_cache();
+    }
+
     pub fn is_process_excepted(&self, executable: &str) -> bool {
         self.enabled && self.contains_process(executable)
     }
@@ -436,6 +445,45 @@ impl Config {
                 Self::default()
             }
         }
+    }
+
+    /// Parse settings imported from a user-selected JSON file without touching
+    /// the real config on disk. Applies the same v1 migration as load and
+    /// rejects malformed hotkeys or files that contain no settings at all.
+    pub fn parse_import(text: &str) -> anyhow::Result<Self> {
+        let value: serde_json::Value = serde_json::from_str(text)
+            .map_err(|err| anyhow::anyhow!("Файл не является корректным JSON: {err}"))?;
+        let Some(object) = value.as_object() else {
+            anyhow::bail!("Корневой элемент должен быть объектом JSON.");
+        };
+        const KNOWN_FIELDS: [&str; 9] = [
+            "version",
+            "hotkeys",
+            "autocorrect",
+            "exceptions",
+            "rules",
+            "history",
+            "notifications",
+            "updates",
+            "interface",
+        ];
+        if !KNOWN_FIELDS.iter().any(|key| object.contains_key(*key)) {
+            anyhow::bail!("В файле не найдено ни одной настройки MyKeySwitch.");
+        }
+        let mut config: Self = serde_json::from_value(value)
+            .map_err(|err| anyhow::anyhow!("Не удалось прочитать настройки: {err}"))?;
+        if config.version < 2 {
+            config.version = CONFIG_VERSION;
+            config.migrated_from_v1 = true;
+            config.autocorrect.enabled = false;
+        }
+        for (klid, hotkey) in &config.hotkeys {
+            crate::hotkeys::validate(hotkey)
+                .map_err(|error| anyhow::anyhow!("Некорректное сочетание для {klid}: {error}"))?;
+        }
+        config.exceptions.rebuild_cache();
+        config.new_install = false;
+        Ok(config)
     }
 
     pub fn save(&mut self) -> anyhow::Result<()> {
@@ -646,5 +694,34 @@ mod tests {
         );
         exceptions.remove_process(r"D:\Other\GAME.exe");
         assert!(!exceptions.contains_process("game.exe"));
+    }
+
+    #[test]
+    fn parse_import_accepts_valid_config_and_rejects_broken_or_empty_files() {
+        let valid = r#"{"version":2,"hotkeys":{"00000419":{"vk":49,"modifiers":{"ctrl":true,"alt":true}}},"autocorrect":{"pause_ms":900}}"#;
+        let config = Config::parse_import(valid).expect("valid import");
+        assert_eq!(config.autocorrect.pause_ms, 900);
+        assert_eq!(config.hotkeys.len(), 1);
+        assert!(!config.new_install);
+
+        assert!(Config::parse_import("{ not json").is_err());
+        assert!(Config::parse_import("[]").is_err());
+        assert!(Config::parse_import("{}").is_err());
+
+        let bad_hotkey =
+            r#"{"version":2,"hotkeys":{"00000419":{"vk":0,"modifiers":{"ctrl":true}}}}"#;
+        assert!(Config::parse_import(bad_hotkey).is_err());
+    }
+
+    #[test]
+    fn parse_import_migrates_v1_with_autocorrect_disabled() {
+        let config = Config::parse_import(
+            r#"{"version":1,"hotkeys":{"00000419":{"vk":49,"modifiers":{"ctrl":true}}}}"#,
+        )
+        .expect("v1 import");
+        assert_eq!(config.version, CONFIG_VERSION);
+        assert!(config.migrated_from_v1);
+        assert!(!config.autocorrect.enabled);
+        assert_eq!(config.hotkeys.len(), 1);
     }
 }
