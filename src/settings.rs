@@ -19,17 +19,18 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetDlgItem,
-    GetParent, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, MessageBoxW, MoveWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW,
-    DI_NORMAL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, GWLP_WNDPROC, HMENU,
-    IDYES, LBN_DBLCLK, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING,
-    LB_GETCURSEL, LB_GETITEMRECT, LB_GETTEXT, LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT,
-    LB_SETCURSEL, LB_SETITEMDATA, LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MSG, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT,
-    WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsDialogMessageW, IsIconic,
+    MessageBoxW, MoveWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
+    GWLP_USERDATA, GWLP_WNDPROC, HMENU, IDYES, LBN_DBLCLK, LBN_SELCHANGE, LBS_HASSTRINGS,
+    LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCURSEL, LB_GETITEMRECT, LB_GETTEXT,
+    LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA,
+    LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
+    SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT, WNDPROC,
+    WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
@@ -40,6 +41,7 @@ use crate::history;
 use crate::hotkeys;
 use crate::processes;
 use crate::theme;
+use crate::tray;
 use crate::win32;
 
 const CLASS_NAME: &str = "MyKeySwitch.SettingsWindow";
@@ -55,6 +57,7 @@ const PAGE_DATA: u8 = 4;
 const DATA_HISTORY: u8 = 0;
 const DATA_RULES: u8 = 1;
 const DATA_WORDS: u8 = 2;
+const DATA_HISTORY_VISIBLE_LIMIT: usize = 500;
 
 const LIST_ID: i32 = 200;
 const LIST_PROCESSES: i32 = 201;
@@ -111,13 +114,18 @@ const BTN_DATA_DELETE: i32 = 163;
 const BTN_DATA_ACTION: i32 = 164;
 const EDIT_DATA_WORD: i32 = 165;
 const BTN_DATA_ADD: i32 = 166;
+const EDIT_DATA_SEARCH: i32 = 167;
+const EDIT_HISTORY_LIMIT: i32 = 168;
+const BTN_HISTORY_LIMIT: i32 = 169;
 const BTN_EXPORT_CONFIG: i32 = 170;
 const BTN_IMPORT_CONFIG: i32 = 171;
 const BTN_RESET_CONFIG: i32 = 172;
 const BTN_OPEN_LOG: i32 = 173;
 const BTN_COPY_DIAG: i32 = 174;
+const BTN_BACKUPS: i32 = 175;
 
 const BN_CLICKED: u32 = 0;
+const EN_CHANGE: u32 = 0x0300;
 const EN_KILLFOCUS: u32 = 0x0200;
 
 struct LayoutMetrics {
@@ -291,14 +299,21 @@ fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
             id: BTN_CHECK_UPDATES,
             left: x1,
             top: s(208),
-            width: w,
+            width: grid.col_width,
             height: s(32),
         },
         Placement {
             id: BTN_COPY_DIAG,
-            left: x2,
+            left: grid.x2,
             top: s(208),
-            width: w,
+            width: grid.col_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_BACKUPS,
+            left: grid.x3,
+            top: s(208),
+            width: grid.col_width,
             height: s(32),
         },
         Placement {
@@ -350,6 +365,16 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     let s = |value: i32| win32::scale(value, dpi);
     let add_width = s(140);
     let edit_width = (grid.half_width - add_width - grid.gap).max(0);
+    let limit_label_width = s(44);
+    let limit_edit_width = s(70);
+    let apply_width = s(128);
+    let filter_gap = s(8);
+    let apply_left = grid.right - apply_width;
+    let limit_edit_left = apply_left - filter_gap - limit_edit_width;
+    let search_label_width = s(46);
+    let search_left = grid.x1 + search_label_width + filter_gap;
+    let search_width =
+        (limit_edit_left - limit_label_width - filter_gap - filter_gap - search_left).max(s(120));
     vec![
         Placement {
             id: BTN_DATA_HISTORY,
@@ -373,11 +398,32 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
             height: s(32),
         },
         Placement {
+            id: EDIT_DATA_SEARCH,
+            left: search_left,
+            top: s(174),
+            width: search_width,
+            height: s(28),
+        },
+        Placement {
+            id: EDIT_HISTORY_LIMIT,
+            left: limit_edit_left,
+            top: s(174),
+            width: limit_edit_width,
+            height: s(28),
+        },
+        Placement {
+            id: BTN_HISTORY_LIMIT,
+            left: apply_left,
+            top: s(174),
+            width: apply_width,
+            height: s(28),
+        },
+        Placement {
             id: LIST_DATA,
             left: grid.x1 + 1,
-            top: s(172),
+            top: s(208),
             width: grid.width - 2,
-            height: s(274),
+            height: s(238),
         },
         Placement {
             id: BTN_DATA_ACTION,
@@ -429,8 +475,12 @@ pub fn create(app: &mut App) -> anyhow::Result<HWND> {
         )
     };
     let area = unsafe { win32::work_area() };
-    let x = area.left + ((area.right - area.left) - width) / 2;
-    let y = area.top + ((area.bottom - area.top) - height) / 2;
+    let default_x = area.left + ((area.right - area.left) - width) / 2;
+    let default_y = area.top + ((area.bottom - area.top) - height) / 2;
+    let (x, y) = match (app.config.interface.window_x, app.config.interface.window_y) {
+        (Some(x), Some(y)) => unsafe { win32::fit_window_to_nearest_monitor(x, y, width, height) },
+        _ => (default_x, default_y),
+    };
 
     let class_name = win32::to_wide(CLASS_NAME);
     let title = win32::to_wide("MyKeySwitch");
@@ -441,8 +491,8 @@ pub fn create(app: &mut App) -> anyhow::Result<HWND> {
             class_name.as_ptr(),
             title.as_ptr(),
             style,
-            x.max(area.left),
-            y.max(area.top),
+            x,
+            y,
             width,
             height,
             null_mut(),
@@ -672,6 +722,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (BTN_RESET_CONFIG, "Сбросить настройки"),
         (BTN_OPEN_LOG, "Открыть журнал"),
         (BTN_COPY_DIAG, "Копировать диагностику"),
+        (BTN_BACKUPS, "Резервные копии"),
     ] {
         create_button(
             hwnd,
@@ -712,11 +763,59 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
             | ES_WANTRETURN as u32,
     )?;
     create_edit(hwnd, hinstance, EDIT_DATA_WORD, single_line_edit())?;
+    create_edit(hwnd, hinstance, EDIT_DATA_SEARCH, single_line_edit())?;
+    create_edit(hwnd, hinstance, EDIT_HISTORY_LIMIT, single_line_edit())?;
+    create_button(
+        hwnd,
+        hinstance,
+        button_class.as_ptr(),
+        BTN_HISTORY_LIMIT,
+        "Применить лимит",
+        BS_OWNERDRAW as u32,
+    )?;
 
     apply_fonts(hwnd, app);
     layout_controls(hwnd, app);
-    switch_page(app, PAGE_LAYOUTS);
+    app.settings_page = page_from_key(&app.config.interface.settings_tab);
+    app.settings_data_mode = data_mode_from_key(&app.config.interface.data_mode);
+    refresh_page(app);
     Ok(())
+}
+
+fn page_from_key(key: &str) -> u8 {
+    match key {
+        "autocorrect" => PAGE_AUTOCORRECT,
+        "exceptions" => PAGE_EXCEPTIONS,
+        "data" => PAGE_DATA,
+        "interface" => PAGE_MORE,
+        _ => PAGE_LAYOUTS,
+    }
+}
+
+fn page_key(page: u8) -> &'static str {
+    match page {
+        PAGE_AUTOCORRECT => "autocorrect",
+        PAGE_EXCEPTIONS => "exceptions",
+        PAGE_DATA => "data",
+        PAGE_MORE => "interface",
+        _ => "layouts",
+    }
+}
+
+fn data_mode_from_key(key: &str) -> u8 {
+    match key {
+        "rules" => DATA_RULES,
+        "words" => DATA_WORDS,
+        _ => DATA_HISTORY,
+    }
+}
+
+fn data_mode_key(mode: u8) -> &'static str {
+    match mode {
+        DATA_RULES => "rules",
+        DATA_WORDS => "words",
+        _ => "history",
+    }
 }
 
 fn single_line_edit() -> u32 {
@@ -748,6 +847,8 @@ pub fn apply_control_themes(app: &App) {
         EDIT_UNDO,
         EDIT_EXCEPTION_WORDS,
         EDIT_DATA_WORD,
+        EDIT_DATA_SEARCH,
+        EDIT_HISTORY_LIMIT,
     ] {
         let control = unsafe { GetDlgItem(app.settings, id) };
         if !control.is_null() {
@@ -877,11 +978,15 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_DATA_ACTION,
         BTN_DATA_ADD,
         EDIT_DATA_WORD,
+        EDIT_DATA_SEARCH,
+        EDIT_HISTORY_LIMIT,
+        BTN_HISTORY_LIMIT,
         BTN_EXPORT_CONFIG,
         BTN_IMPORT_CONFIG,
         BTN_RESET_CONFIG,
         BTN_OPEN_LOG,
         BTN_COPY_DIAG,
+        BTN_BACKUPS,
     ];
     unsafe {
         for id in ids {
@@ -1136,6 +1241,10 @@ fn page_entries() -> Vec<(i32, u8)> {
         (BTN_DATA_ACTION, PAGE_DATA),
         (EDIT_DATA_WORD, PAGE_DATA),
         (BTN_DATA_ADD, PAGE_DATA),
+        (EDIT_DATA_SEARCH, PAGE_DATA),
+        (EDIT_HISTORY_LIMIT, PAGE_DATA),
+        (BTN_HISTORY_LIMIT, PAGE_DATA),
+        (BTN_BACKUPS, PAGE_MORE),
     ];
     entries.extend([
         (TAB_LAYOUTS, u8::MAX),
@@ -1182,6 +1291,8 @@ fn switch_page(app: &mut App, page: u8) {
     }
     apply_text_edits(app);
     app.settings_page = page;
+    app.config.interface.settings_tab = page_key(page).to_string();
+    app.ui_state_dirty = true;
     refresh_page(app);
     unsafe {
         win32::invalidate(app.settings);
@@ -1548,6 +1659,8 @@ fn fill_more_controls(app: &mut App) {
             tray_label(app.config.interface.tray_indicator)
         ),
     );
+    let backups = crate::config::list_backups(&Config::path()).len();
+    set_control_text(hwnd, BTN_BACKUPS, &format!("Резервные копии ({backups})…"));
     unsafe {
         win32::invalidate(hwnd);
     }
@@ -1576,16 +1689,16 @@ fn selected_data_index(app: &App) -> Option<usize> {
     }
 }
 
+fn visible_history(app: &App) -> Vec<history::Pair> {
+    history::search_recent(&app.history_query, DATA_HISTORY_VISIBLE_LIMIT)
+}
+
 fn data_items(app: &App) -> Vec<String> {
     match app.settings_data_mode {
-        DATA_HISTORY => {
-            let mut pairs = history::recent(500);
-            pairs.reverse();
-            pairs
-                .into_iter()
-                .map(|pair| format!("{}  →  {}", pair.from, pair.to))
-                .collect()
-        }
+        DATA_HISTORY => visible_history(app)
+            .into_iter()
+            .map(|pair| format!("{}  →  {}", pair.from, pair.to))
+            .collect(),
         DATA_RULES => app
             .config
             .rules
@@ -1628,10 +1741,20 @@ fn fill_data_controls(app: &mut App) {
     }
     let show_words = mode == DATA_WORDS;
     let show_action = mode == DATA_HISTORY;
+    if field_text(hwnd, EDIT_DATA_SEARCH) != app.history_query {
+        set_control_text(hwnd, EDIT_DATA_SEARCH, &app.history_query);
+    }
+    let limit_text = app.config.history.limit.to_string();
+    if field_text(hwnd, EDIT_HISTORY_LIMIT) != limit_text {
+        set_control_text(hwnd, EDIT_HISTORY_LIMIT, &limit_text);
+    }
     for (id, visible) in [
         (EDIT_DATA_WORD, show_words),
         (BTN_DATA_ADD, show_words),
         (BTN_DATA_ACTION, show_action),
+        (EDIT_DATA_SEARCH, show_action),
+        (EDIT_HISTORY_LIMIT, show_action),
+        (BTN_HISTORY_LIMIT, show_action),
     ] {
         let control = unsafe { GetDlgItem(hwnd, id) };
         if !control.is_null() {
@@ -1684,6 +1807,59 @@ fn switch_data_mode(app: &mut App, mode: u8) {
         return;
     }
     app.settings_data_mode = mode;
+    app.config.interface.data_mode = data_mode_key(mode).to_string();
+    app.ui_state_dirty = true;
+    refresh_data_view(app);
+}
+
+fn apply_history_limit(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let hwnd = app.settings;
+    let raw = field_text(hwnd, EDIT_HISTORY_LIMIT);
+    let limit = match raw.trim().parse::<usize>() {
+        Ok(value) if (history::MIN_LIMIT..=history::MAX_LIMIT).contains(&value) => value,
+        _ => {
+            set_control_text(
+                hwnd,
+                EDIT_HISTORY_LIMIT,
+                &app.config.history.limit.to_string(),
+            );
+            app.set_status(
+                format!(
+                    "Лимит истории должен быть числом от {} до {}.",
+                    history::MIN_LIMIT,
+                    history::MAX_LIMIT
+                ),
+                true,
+            );
+            return;
+        }
+    };
+    let previous = app.config.history.limit;
+    if previous != limit {
+        app.config.history.limit = limit;
+        if let Err(error) = app.config.save() {
+            app.config.history.limit = previous;
+            set_control_text(hwnd, EDIT_HISTORY_LIMIT, &previous.to_string());
+            app.set_status(format!("Не удалось сохранить настройки: {error:#}"), true);
+            return;
+        }
+        app.config.migrated_from_v1 = false;
+        app.sync_autocorrect();
+        app.update_tray(true);
+    }
+    match history::trim_to(limit) {
+        Ok(remaining) => app.set_status(
+            format!("Лимит истории: {limit}. В файле оставлено записей: {remaining}."),
+            false,
+        ),
+        Err(error) => app.set_status(
+            format!("Лимит сохранён, но не удалось сократить историю: {error}"),
+            true,
+        ),
+    }
     refresh_data_view(app);
 }
 
@@ -1694,9 +1870,7 @@ fn delete_selected_data(app: &mut App) {
     };
     match app.settings_data_mode {
         DATA_HISTORY => {
-            let mut pairs = history::recent(500);
-            pairs.reverse();
-            let Some(pair) = pairs.get(index).cloned() else {
+            let Some(pair) = visible_history(app).get(index).cloned() else {
                 return;
             };
             match history::remove(&pair) {
@@ -1735,9 +1909,7 @@ fn add_history_to_exceptions(app: &mut App) {
         app.set_status("Выберите запись в истории.", true);
         return;
     };
-    let mut pairs = history::recent(500);
-    pairs.reverse();
-    let Some(pair) = pairs.get(index).cloned() else {
+    let Some(pair) = visible_history(app).get(index).cloned() else {
         return;
     };
     let before = app.config.exceptions.words.len();
@@ -2036,18 +2208,103 @@ fn export_config(app: &mut App) {
 }
 
 fn backup_config_file() -> Result<Option<PathBuf>, String> {
+    crate::config::backup_copy(&Config::path(), crate::config::CONFIG_BACKUP_KEEP)
+        .map_err(|error| format!("Не удалось сохранить резервную копию config.json: {error}"))
+}
+
+fn open_backup_folder(app: &mut App) {
     let path = Config::path();
-    if !path.exists() {
-        return Ok(None);
+    let folder = path.parent().map(PathBuf::from).unwrap_or_default();
+    match std::process::Command::new("explorer.exe")
+        .arg(&folder)
+        .spawn()
+    {
+        Ok(_) => app.set_status(format!("Открыта папка {}", folder.display()), false),
+        Err(error) => app.set_status(format!("Не удалось открыть папку: {error}"), true),
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let backup = path.with_file_name(format!("config.json.bak-{stamp}"));
-    std::fs::copy(&path, &backup)
-        .map_err(|error| format!("Не удалось сохранить резервную копию config.json: {error}"))?;
-    Ok(Some(backup))
+}
+
+fn open_backups(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let path = Config::path();
+    let backups = crate::config::list_backups(&path);
+    if backups.is_empty() {
+        app.set_status(
+            "Резервных копий пока нет. Они создаются перед импортом, сбросом и восстановлением.",
+            false,
+        );
+    }
+    let items: Vec<String> = backups
+        .iter()
+        .map(|backup| {
+            let name = backup
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!(
+                "{}  ·  {}",
+                win32::format_local_timestamp(backup.stamp_ms),
+                name
+            )
+        })
+        .collect();
+    let selected = tray::show_backup_menu(app.settings, &items);
+    match selected {
+        0 => {}
+        tray::MENU_BACKUP_FOLDER => open_backup_folder(app),
+        id if id as usize <= backups.len() => restore_backup(app, &backups[id as usize - 1]),
+        _ => {}
+    }
+}
+
+fn restore_backup(app: &mut App, backup: &crate::config::Backup) {
+    let text = match std::fs::read_to_string(&backup.path) {
+        Ok(text) => text,
+        Err(error) => {
+            app.set_status(
+                format!(
+                    "Не удалось прочитать копию {}: {error}",
+                    backup.path.display()
+                ),
+                true,
+            );
+            return;
+        }
+    };
+    let replacement = match Config::parse_import(&text) {
+        Ok(config) => config,
+        Err(error) => {
+            app.set_status(
+                format!("Копия повреждена и не восстановлена: {error:#}"),
+                true,
+            );
+            return;
+        }
+    };
+    let text = win32::to_wide(&format!(
+        "Восстановить настройки из копии от {}?\n\nТекущий config.json будет сохранён в новую резервную копию. История исправлений не изменится.",
+        win32::format_local_timestamp(backup.stamp_ms)
+    ));
+    let caption = win32::to_wide("MyKeySwitch");
+    let answer = unsafe {
+        MessageBoxW(
+            app.settings,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION,
+        )
+    };
+    if answer != IDYES {
+        return;
+    }
+    replace_config(
+        app,
+        replacement,
+        "Настройки восстановлены из резервной копии.",
+    );
 }
 
 fn replace_config(app: &mut App, replacement: Config, action: &str) {
@@ -2230,6 +2487,51 @@ pub fn on_show(app: &mut App) {
     }
 }
 
+/// Capture the settings window position, active tab and data mode, then save
+/// only when something changed. Called when the window hides and on exit.
+pub fn persist_ui_state(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let minimized = unsafe { IsIconic(app.settings) } != 0;
+    if !minimized {
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { GetWindowRect(app.settings, &mut rect) } != 0
+            && (app.config.interface.window_x != Some(rect.left)
+                || app.config.interface.window_y != Some(rect.top))
+        {
+            app.config.interface.window_x = Some(rect.left);
+            app.config.interface.window_y = Some(rect.top);
+            app.ui_state_dirty = true;
+        }
+    }
+    let tab = page_key(app.settings_page).to_string();
+    if app.config.interface.settings_tab != tab {
+        app.config.interface.settings_tab = tab;
+        app.ui_state_dirty = true;
+    }
+    let mode = data_mode_key(app.settings_data_mode).to_string();
+    if app.config.interface.data_mode != mode {
+        app.config.interface.data_mode = mode;
+        app.ui_state_dirty = true;
+    }
+    if !app.ui_state_dirty {
+        return;
+    }
+    match app.config.save() {
+        Ok(()) => {
+            app.ui_state_dirty = false;
+        }
+        Err(error) => {
+            crate::log::error(&format!("ui state save failed: {error:#}"));
+            app.set_status(
+                format!("Не удалось сохранить положение окна: {error:#}"),
+                true,
+            );
+        }
+    }
+}
+
 pub fn refresh(app: &mut App) {
     if app.settings.is_null() {
         return;
@@ -2366,6 +2668,10 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, BTN_RESET_CONFIG),
             GetDlgItem(hwnd, BTN_OPEN_LOG),
             GetDlgItem(hwnd, BTN_COPY_DIAG),
+            GetDlgItem(hwnd, BTN_BACKUPS),
+            GetDlgItem(hwnd, EDIT_DATA_SEARCH),
+            GetDlgItem(hwnd, EDIT_HISTORY_LIMIT),
+            GetDlgItem(hwnd, BTN_HISTORY_LIMIT),
         ];
         for control in controls {
             if !control.is_null() {
@@ -2849,7 +3155,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         let (title, subtitle) = match app.settings_data_mode {
             DATA_HISTORY => (
                 "История исправлений",
-                "Последние пары «было → стало». Выберите запись, чтобы удалить её или добавить исходное слово в исключения.",
+                "Поиск по «было» или «стало»; показаны до 500 последних совпадений. Лимит хранения — 100–10 000 записей.",
             ),
             DATA_RULES => (
                 "Правила раскладки",
@@ -2878,6 +3184,46 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             app.body_font,
             theme::text_muted(),
         );
+        if app.settings_data_mode == DATA_HISTORY {
+            let grid = content_grid(right + m.margin, m.margin, dpi);
+            let placements = data_page_placements(&grid, dpi);
+            let search = placements
+                .iter()
+                .find(|placement| placement.id == EDIT_DATA_SEARCH);
+            let limit = placements
+                .iter()
+                .find(|placement| placement.id == EDIT_HISTORY_LIMIT);
+            if let (Some(search), Some(limit)) = (search, limit) {
+                let search_label = RECT {
+                    left: m.margin,
+                    top: s(176),
+                    right: search.left - s(4),
+                    bottom: s(200),
+                };
+                win32::draw_text(
+                    hdc,
+                    "Поиск:",
+                    search_label,
+                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.small_font,
+                    theme::text_muted(),
+                );
+                let limit_label = RECT {
+                    left: limit.left - s(52),
+                    top: s(176),
+                    right: limit.left - s(8),
+                    bottom: s(200),
+                };
+                win32::draw_text(
+                    hdc,
+                    "Лимит:",
+                    limit_label,
+                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.small_font,
+                    theme::text_muted(),
+                );
+            }
+        }
     }
 }
 
@@ -3635,6 +3981,8 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_RESET_CONFIG => reset_config(app),
                     BTN_OPEN_LOG => open_log(app),
                     BTN_COPY_DIAG => copy_diagnostics(app),
+                    BTN_BACKUPS => open_backups(app),
+                    BTN_HISTORY_LIMIT => apply_history_limit(app),
                     BTN_MANUAL_KEY => begin_action_capture(app, ActionKey::Manual),
                     BTN_UNDO_KEY => begin_action_capture(app, ActionKey::Undo),
                     BTN_SUSPEND_KEY => begin_action_capture(app, ActionKey::Suspend),
@@ -3642,6 +3990,26 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_SEL_CASE_KEY => begin_action_capture(app, ActionKey::SelectionCase),
                     BTN_SEL_TRANSLIT_KEY => begin_action_capture(app, ActionKey::SelectionTranslit),
                     _ => {}
+                }
+            } else if code == EN_CHANGE && id == EDIT_DATA_SEARCH {
+                let query = field_text(hwnd, EDIT_DATA_SEARCH);
+                if query != app.history_query {
+                    app.history_query = query;
+                    refresh_data_view(app);
+                    let found = visible_history(app).len();
+                    if app.history_query.trim().is_empty() {
+                        app.set_status(
+                            format!("История: показаны последние {found} записей."),
+                            false,
+                        );
+                    } else {
+                        app.set_status(
+                            format!(
+                                "Найдено записей: {found} (показаны последние {DATA_HISTORY_VISIBLE_LIMIT})."
+                            ),
+                            false,
+                        );
+                    }
                 }
             } else if code == EN_KILLFOCUS
                 && matches!(id, EDIT_PAUSE | EDIT_UNDO | EDIT_EXCEPTION_WORDS)
@@ -3677,6 +4045,7 @@ unsafe extern "system" fn settings_wndproc(
         WM_CLOSE => {
             apply_text_edits(app);
             app.cancel_capture();
+            persist_ui_state(app);
             ShowWindow(hwnd, SW_HIDE);
             0
         }
@@ -3827,7 +4196,7 @@ mod tests {
             let margin = win32::scale(24, dpi);
             let grid = content_grid(client_width(dpi), margin, dpi);
             let placements = more_page_placements(&grid, dpi);
-            assert_eq!(placements.len(), 12);
+            assert_eq!(placements.len(), 13);
             assert_inside("interface page", &placements, dpi);
             assert_no_overlap("interface page", &placements);
             let lowest_button = placements
@@ -3840,6 +4209,26 @@ mod tests {
                 "buttons must stay above the explanatory labels"
             );
             assert!(lowest_button < win32::scale(378, dpi));
+            let updates = placements
+                .iter()
+                .find(|control| control.id == BTN_CHECK_UPDATES)
+                .expect("updates placement");
+            let diagnostics = placements
+                .iter()
+                .find(|control| control.id == BTN_COPY_DIAG)
+                .expect("diagnostics placement");
+            let backups = placements
+                .iter()
+                .find(|control| control.id == BTN_BACKUPS)
+                .expect("backups placement");
+            assert_eq!(updates.top, backups.top);
+            assert_eq!(backups.top, diagnostics.top);
+            assert_eq!(updates.width, grid.col_width);
+            assert_eq!(diagnostics.width, grid.col_width);
+            assert_eq!(backups.width, grid.col_width);
+            assert_eq!(diagnostics.left - updates.right(), grid.gap);
+            assert_eq!(backups.left - diagnostics.right(), grid.gap);
+            assert_eq!(backups.right(), grid.x3 + grid.col_width);
         }
     }
 
@@ -3849,7 +4238,7 @@ mod tests {
             let margin = win32::scale(24, dpi);
             let grid = content_grid(client_width(dpi), margin, dpi);
             let placements = data_page_placements(&grid, dpi);
-            assert_eq!(placements.len(), 8);
+            assert_eq!(placements.len(), 11);
             assert_inside("data page", &placements, dpi);
 
             let list = placements
@@ -3859,12 +4248,31 @@ mod tests {
             assert_eq!(list.left, margin + 1);
             assert_eq!(list.width, grid.width - 2);
 
+            let search = placements
+                .iter()
+                .find(|control| control.id == EDIT_DATA_SEARCH)
+                .expect("history search placement");
+            let limit = placements
+                .iter()
+                .find(|control| control.id == EDIT_HISTORY_LIMIT)
+                .expect("history limit placement");
+            let apply = placements
+                .iter()
+                .find(|control| control.id == BTN_HISTORY_LIMIT)
+                .expect("history apply placement");
+            assert!(search.width > 0);
+            assert!(search.left >= margin + win32::scale(46, dpi) + win32::scale(8, dpi));
+            assert!(limit.right() + win32::scale(8, dpi) <= apply.left);
+            assert_eq!(list.top, win32::scale(208, dpi));
+            assert!(search.bottom() + win32::scale(6, dpi) <= list.top);
+
             for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS] {
                 let visible: Vec<Placement> = placements
                     .iter()
                     .copied()
                     .filter(|control| match control.id {
-                        BTN_DATA_ACTION => mode == DATA_HISTORY,
+                        BTN_DATA_ACTION | EDIT_DATA_SEARCH | EDIT_HISTORY_LIMIT
+                        | BTN_HISTORY_LIMIT => mode == DATA_HISTORY,
                         EDIT_DATA_WORD | BTN_DATA_ADD => mode == DATA_WORDS,
                         _ => true,
                     })

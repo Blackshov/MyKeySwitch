@@ -1,15 +1,19 @@
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{GetLastError, HWND, RECT};
+use windows_sys::Win32::Foundation::{GetLastError, FILETIME, HWND, RECT, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontW, DeleteObject, DrawTextW, InvalidateRect, SetBkMode, SetTextColor, DEFAULT_CHARSET,
-    FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, HGDIOBJ, TRANSPARENT,
+    CreateFontW, DeleteObject, DrawTextW, GetMonitorInfoW, InvalidateRect, MonitorFromRect,
+    SetBkMode, SetTextColor, DEFAULT_CHARSET, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, HGDIOBJ,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
 };
+use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Time::FileTimeToSystemTime;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, LoadIconW, MessageBoxW, RegisterClassW, SendMessageW, SystemParametersInfoW,
     CS_HREDRAW, CS_VREDRAW, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW, SPI_GETWORKAREA,
@@ -181,6 +185,56 @@ pub unsafe fn adjust_window_size(
     (rect.right - rect.left, rect.bottom - rect.top)
 }
 
+/// Clamp a window rectangle to a work area. If the window is larger than the
+/// work area it is pinned to the top-left corner instead of overflowing.
+pub fn clamp_window_origin(x: i32, y: i32, width: i32, height: i32, work: &RECT) -> (i32, i32) {
+    let max_x = (work.right - width).max(work.left);
+    let max_y = (work.bottom - height).max(work.top);
+    (x.clamp(work.left, max_x), y.clamp(work.top, max_y))
+}
+
+pub unsafe fn fit_window_to_nearest_monitor(x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+    let rect = RECT {
+        left: x,
+        top: y,
+        right: x.saturating_add(width),
+        bottom: y.saturating_add(height),
+    };
+    let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let work = if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+        info.rcWork
+    } else {
+        work_area()
+    };
+    clamp_window_origin(x, y, width, height, &work)
+}
+
+/// Convert a Unix timestamp in milliseconds to local time for backup labels.
+pub fn format_local_timestamp(stamp_ms: u64) -> String {
+    let ticks = stamp_ms
+        .saturating_add(11_644_473_600_000)
+        .saturating_mul(10_000);
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local: FILETIME = unsafe { std::mem::zeroed() };
+    let mut system: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    let converted = unsafe {
+        FileTimeToLocalFileTime(&utc, &mut local) != 0
+            && FileTimeToSystemTime(&local, &mut system) != 0
+    };
+    if !converted {
+        return format!("{stamp_ms}");
+    }
+    format!(
+        "{:02}.{:02}.{:04} {:02}:{:02}:{:02}",
+        system.wDay, system.wMonth, system.wYear, system.wHour, system.wMinute, system.wSecond
+    )
+}
+
 pub unsafe fn work_area() -> RECT {
     let mut rect: RECT = std::mem::zeroed();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rect as *mut RECT as *mut c_void, 0);
@@ -223,5 +277,57 @@ pub fn normal_weight() -> u32 {
 pub fn fatal_error(message: &str) {
     unsafe {
         show_error(null_mut(), message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_window_origin_keeps_visible_on_current_work_area() {
+        let primary = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(clamp_window_origin(100, 80, 800, 650, &primary), (100, 80));
+        assert_eq!(
+            clamp_window_origin(1800, 900, 800, 650, &primary),
+            (1120, 390)
+        );
+        assert_eq!(clamp_window_origin(-500, -200, 800, 650, &primary), (0, 0));
+
+        let left_monitor = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1040,
+        };
+        assert_eq!(
+            clamp_window_origin(-1800, 50, 800, 650, &left_monitor),
+            (-1800, 50)
+        );
+    }
+
+    #[test]
+    fn clamp_window_origin_pins_oversized_windows_to_work_corner() {
+        let small = RECT {
+            left: 10,
+            top: 20,
+            right: 510,
+            bottom: 420,
+        };
+        assert_eq!(clamp_window_origin(300, 250, 800, 650, &small), (10, 20));
+    }
+
+    #[test]
+    fn backup_timestamp_label_is_formatted() {
+        let label = format_local_timestamp(1_700_000_000_000);
+        assert_eq!(label.len(), 19);
+        assert_eq!(&label[2..3], ".");
+        assert_eq!(&label[10..11], " ");
+        assert_eq!(&label[13..14], ":");
     }
 }

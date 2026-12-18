@@ -50,6 +50,7 @@ thread_local! {
 
 struct Runtime {
     engine: Engine,
+    autocorrect_enabled: bool,
     manual_key: Hotkey,
     undo_key: Hotkey,
     suspend_key: Hotkey,
@@ -116,6 +117,7 @@ impl Runtime {
     fn new() -> Self {
         Self {
             engine: Engine::default(),
+            autocorrect_enabled: true,
             manual_key: Hotkey::default(),
             undo_key: Hotkey::default(),
             suspend_key: Hotkey::default(),
@@ -272,6 +274,11 @@ pub fn configure(config: &Config) {
     RUNTIME.with(|cell| {
         let mut runtime = cell.borrow_mut();
         runtime.engine.configure(engine_config);
+        runtime.autocorrect_enabled = autocorrect.enabled;
+        if !autocorrect.enabled {
+            runtime.suspended = false;
+            runtime.pending = None;
+        }
         runtime.manual_key = autocorrect.manual_key;
         runtime.undo_key = autocorrect.undo_hotkey;
         runtime.suspend_key = autocorrect.suspend_hotkey;
@@ -285,7 +292,7 @@ pub fn configure(config: &Config) {
         runtime.gesture = GestureState::default();
         runtime.exception_processes = exception_processes;
         runtime.history_enabled = config.history.enabled;
-        runtime.history_limit = config.history.limit;
+        runtime.history_limit = history::clamp_limit(config.history.limit);
         runtime.notify = config.notifications.enabled;
         runtime.last_foreground = std::ptr::null_mut();
     });
@@ -354,6 +361,21 @@ pub fn corrected_words() -> u64 {
 
 pub fn suspended() -> bool {
     RUNTIME.with(|cell| cell.borrow().suspended)
+}
+
+/// Pause or resume autocorrection for the current session. Returns the new
+/// state. Cancels an in-flight undo so no queued injection fires after pausing.
+pub fn set_suspended(suspended: bool) -> bool {
+    RUNTIME.with(|cell| {
+        let mut runtime = cell.borrow_mut();
+        if runtime.suspended != suspended {
+            runtime.suspended = suspended;
+            runtime.pending = None;
+            runtime.engine.reset();
+            log::info(&format!("autocorrect suspended: {suspended}"));
+        }
+        runtime.suspended
+    })
 }
 
 pub fn undo_ready() -> bool {
@@ -527,8 +549,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
     let (suppress, injection) = RUNTIME.with(|cell| {
         let mut runtime = cell.borrow_mut();
-        if runtime.suspend_key.matches(vk, modifiers) {
+        if runtime.autocorrect_enabled && runtime.suspend_key.matches(vk, modifiers) {
             runtime.suspended = !runtime.suspended;
+            runtime.pending = None;
             runtime.engine.reset();
             let state = runtime.suspended;
             let hidden = runtime.hidden;

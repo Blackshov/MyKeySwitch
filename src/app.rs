@@ -117,6 +117,8 @@ pub struct App {
     pub selected_klid: Option<String>,
     pub settings_page: u8,
     pub settings_data_mode: u8,
+    pub history_query: String,
+    pub ui_state_dirty: bool,
     pub status: String,
     pub status_error: bool,
     pub dpi: u32,
@@ -160,6 +162,8 @@ impl App {
             selected_klid: None,
             settings_page: 0,
             settings_data_mode: 0,
+            history_query: String::new(),
+            ui_state_dirty: false,
             status: String::new(),
             status_error: false,
             dpi,
@@ -637,6 +641,9 @@ impl App {
         }
         self.config.migrated_from_v1 = false;
         let enabled = self.config.autocorrect.enabled;
+        if !enabled {
+            input::set_suspended(false);
+        }
         self.sync_autocorrect();
         self.set_status(
             if enabled {
@@ -647,10 +654,36 @@ impl App {
             false,
         );
         self.update_tray(true);
+        self.update_undo_button();
         if !self.settings.is_null() {
             settings::refresh(self);
         }
         enabled
+    }
+
+    /// Pause or resume autocorrection for this session only. Mirrors the
+    /// Ctrl+Alt+P hotkey and is available from the tray menu.
+    pub fn toggle_autocorrect_pause(&mut self) -> bool {
+        if !self.config.autocorrect.enabled {
+            self.set_status("Автокоррекция выключена.", false);
+            return false;
+        }
+        let suspended = input::set_suspended(!input::suspended());
+        self.set_status(
+            if suspended {
+                "Автокоррекция на паузе. Ctrl+Alt+P — возобновить."
+            } else {
+                "Автокоррекция возобновлена."
+            },
+            false,
+        );
+        log::info(&format!("autocorrect suspended from tray: {suspended}"));
+        self.update_tray(true);
+        self.update_undo_button();
+        if !self.settings.is_null() {
+            settings::refresh(self);
+        }
+        suspended
     }
 
     pub fn show_settings(&mut self) {
@@ -747,6 +780,7 @@ impl App {
             return;
         }
         self.cancel_capture();
+        settings::persist_ui_state(self);
         unsafe {
             ShowWindow(self.settings, SW_HIDE_CMD);
         }
@@ -1056,12 +1090,39 @@ impl App {
                 checked: self.current_klid.as_deref() == Some(layout.klid.as_str()),
             })
             .collect();
-        let selected = tray::show_menu(self.hidden, &layouts, autostart::is_enabled());
+        let suspended = input::suspended();
+        let autocorrect = self.config.autocorrect.enabled;
+        let status = format!(
+            "автокоррекция: {} · история: {}",
+            if !autocorrect {
+                "выкл"
+            } else if suspended {
+                "пауза"
+            } else {
+                "вкл"
+            },
+            history::count()
+        );
+        let state = tray::MenuState {
+            autocorrect_enabled: autocorrect,
+            suspended,
+            autostart: autostart::is_enabled(),
+            update_busy: self.update_rx.is_some(),
+            status,
+        };
+        let selected = tray::show_menu(self.hidden, &layouts, &state);
         match selected {
             0 => {}
             tray::MENU_SETTINGS => self.show_settings(),
             tray::MENU_AUTOSTART => self.toggle_autostart(),
             tray::MENU_EXIT => self.request_exit(),
+            tray::MENU_AUTOCORRECT => {
+                self.toggle_autocorrect();
+            }
+            tray::MENU_PAUSE => {
+                self.toggle_autocorrect_pause();
+            }
+            tray::MENU_CHECK_UPDATES => self.check_updates(),
             id if id >= tray::MENU_LAYOUT_BASE => {
                 self.switch_to_layout_index((id - tray::MENU_LAYOUT_BASE) as usize, true);
             }
@@ -1112,6 +1173,7 @@ impl App {
             self.tray_added = false;
         }
         if !self.settings.is_null() {
+            settings::persist_ui_state(self);
             DestroyWindow(self.settings);
             self.settings = null_mut();
         }
@@ -1404,6 +1466,10 @@ unsafe extern "system" fn hidden_wndproc(
                 false,
             );
             app.update_tray(true);
+            app.update_undo_button();
+            if !app.settings.is_null() {
+                settings::refresh(app);
+            }
             0
         }
         win32::WM_AUTOCORRECT_TOGGLE => {

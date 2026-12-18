@@ -8,6 +8,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_BACKUP_KEEP: usize = 10;
 
 /// Public repository used for automatic updates. Forks should change it here.
 pub const UPDATE_REPO: &str = "Blackshov/MyKeySwitch";
@@ -296,7 +297,7 @@ impl Default for History {
     fn default() -> Self {
         Self {
             enabled: true,
-            limit: 1000,
+            limit: crate::history::DEFAULT_LIMIT,
         }
     }
 }
@@ -343,6 +344,12 @@ impl Default for Updates {
 pub struct Interface {
     pub theme: ThemeMode,
     pub tray_indicator: TrayIndicator,
+    pub window_x: Option<i32>,
+    pub window_y: Option<i32>,
+    /// Stable UI page key: layouts, autocorrect, exceptions, data, interface.
+    pub settings_tab: String,
+    /// Stable data page key: history, rules, words.
+    pub data_mode: String,
 }
 
 impl Default for Interface {
@@ -350,8 +357,18 @@ impl Default for Interface {
         Self {
             theme: ThemeMode::System,
             tray_indicator: TrayIndicator::Flags,
+            window_x: None,
+            window_y: None,
+            settings_tab: "layouts".to_string(),
+            data_mode: "history".to_string(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backup {
+    pub path: PathBuf,
+    pub stamp_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -429,19 +446,26 @@ impl Config {
                     config.autocorrect.enabled = false;
                 }
                 config.exceptions.rebuild_cache();
+                config.history.limit = crate::history::clamp_limit(config.history.limit);
                 config
             }
             Err(err) => {
-                let stamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0);
-                let backup = path.with_file_name(format!("config.json.bak-{stamp}"));
-                let _ = fs::rename(path, &backup);
-                crate::log::error(&format!(
-                    "config parse failed ({err}), backup: {}",
-                    backup.display()
-                ));
+                let backup = match backup_rename(path, CONFIG_BACKUP_KEEP) {
+                    Ok(backup) => backup,
+                    Err(backup_err) => {
+                        crate::log::error(&format!("config backup failed: {backup_err}"));
+                        None
+                    }
+                };
+                match backup {
+                    Some(backup) => crate::log::error(&format!(
+                        "config parse failed ({err}), backup: {}",
+                        backup.display()
+                    )),
+                    None => crate::log::error(&format!(
+                        "config parse failed ({err}), backup could not be created"
+                    )),
+                }
                 Self::default()
             }
         }
@@ -482,6 +506,7 @@ impl Config {
                 .map_err(|error| anyhow::anyhow!("Некорректное сочетание для {klid}: {error}"))?;
         }
         config.exceptions.rebuild_cache();
+        config.history.limit = crate::history::clamp_limit(config.history.limit);
         config.new_install = false;
         Ok(config)
     }
@@ -509,6 +534,108 @@ impl Config {
             }
         }
     }
+}
+
+fn backup_stamp_for(path: &Path, file_name: &str) -> Option<u64> {
+    let base = path.file_name()?.to_str()?;
+    let prefix = format!("{base}.bak-");
+    let suffix = file_name.strip_prefix(&prefix)?;
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+fn backup_path(path: &Path, stamp: u64) -> PathBuf {
+    let base = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config.json");
+    path.with_file_name(format!("{base}.bak-{stamp}"))
+}
+
+fn next_backup_path(path: &Path) -> PathBuf {
+    let mut stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    loop {
+        let candidate = backup_path(path, stamp);
+        if !candidate.exists() {
+            return candidate;
+        }
+        stamp = stamp.saturating_add(1);
+    }
+}
+
+/// Backup files for `path`, newest first. Only names matching
+/// `<name>.bak-<digits>` are included.
+pub fn list_backups(path: &Path) -> Vec<Backup> {
+    let Some(parent) = path.parent() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut backups = Vec::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(stamp_ms) = backup_stamp_for(path, file_name) else {
+            continue;
+        };
+        let backup_path = entry.path();
+        if backup_path.is_file() {
+            backups.push(Backup {
+                path: backup_path,
+                stamp_ms,
+            });
+        }
+    }
+    backups.sort_by(|left, right| {
+        right
+            .stamp_ms
+            .cmp(&left.stamp_ms)
+            .then_with(|| right.path.cmp(&left.path))
+    });
+    backups
+}
+
+fn prune_backups(path: &Path, keep: usize) {
+    let keep = keep.max(1);
+    for backup in list_backups(path).into_iter().skip(keep) {
+        if let Err(error) = fs::remove_file(&backup.path) {
+            crate::log::error(&format!(
+                "config backup rotation failed for {}: {error}",
+                backup.path.display()
+            ));
+        }
+    }
+}
+
+/// Copy `path` to the next `config.json.bak-<timestamp>` name and rotate old
+/// copies. Returns `None` when there is no source file yet.
+pub fn backup_copy(path: &Path, keep: usize) -> std::io::Result<Option<PathBuf>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let backup = next_backup_path(path);
+    fs::copy(path, &backup)?;
+    prune_backups(path, keep);
+    Ok(Some(backup))
+}
+
+/// Move a damaged file aside under a backup name and rotate old copies.
+pub fn backup_rename(path: &Path, keep: usize) -> std::io::Result<Option<PathBuf>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let backup = next_backup_path(path);
+    fs::rename(path, &backup)?;
+    prune_backups(path, keep);
+    Ok(Some(backup))
 }
 
 #[cfg(test)]
@@ -620,6 +747,70 @@ mod tests {
             })
             .collect();
         assert_eq!(backups.len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backup_copy_rotates_to_newest_ten_and_ignores_foreign_files() {
+        let dir = temp_path("rotation");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        fs::write(&path, "current").expect("write config");
+        for stamp in (1000..=1200).step_by(20) {
+            fs::write(dir.join(format!("config.json.bak-{stamp}")), "old").expect("write backup");
+        }
+        fs::write(dir.join("config.json.bak-abc"), "foreign").expect("write foreign backup");
+        fs::write(dir.join("other.json.bak-9999"), "foreign").expect("write other backup");
+
+        let created = backup_copy(&path, CONFIG_BACKUP_KEEP)
+            .expect("backup")
+            .expect("path");
+        assert!(created.exists());
+        assert_eq!(
+            fs::read_to_string(&created).expect("read backup"),
+            "current"
+        );
+
+        let backups = list_backups(&path);
+        assert_eq!(backups.len(), CONFIG_BACKUP_KEEP);
+        assert_eq!(backups[0].path, created);
+        assert!(backups
+            .windows(2)
+            .all(|pair| pair[0].stamp_ms > pair[1].stamp_ms));
+        assert!(!dir.join("config.json.bak-1000").exists());
+        assert!(!dir.join("config.json.bak-1020").exists());
+        assert!(dir.join("config.json.bak-1040").exists());
+        assert!(dir.join("config.json.bak-1200").exists());
+        assert!(dir.join("config.json.bak-abc").exists());
+        assert!(dir.join("other.json.bak-9999").exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backup_copy_missing_source_returns_none() {
+        let path = temp_path("missing-backup").join("config.json");
+        assert!(backup_copy(&path, CONFIG_BACKUP_KEEP)
+            .expect("backup call")
+            .is_none());
+    }
+
+    #[test]
+    fn interface_window_and_page_memory_roundtrip() {
+        let dir = temp_path("interface-memory");
+        let path = dir.join("config.json");
+        let mut config = Config::default();
+        config.interface.window_x = Some(-1200);
+        config.interface.window_y = Some(48);
+        config.interface.settings_tab = "data".to_string();
+        config.interface.data_mode = "rules".to_string();
+        config.save_to_path(&path).expect("save");
+
+        let loaded = Config::load_from_path(&path);
+        assert_eq!(loaded.interface.window_x, Some(-1200));
+        assert_eq!(loaded.interface.window_y, Some(48));
+        assert_eq!(loaded.interface.settings_tab, "data");
+        assert_eq!(loaded.interface.data_mode, "rules");
         let _ = fs::remove_dir_all(dir);
     }
 
