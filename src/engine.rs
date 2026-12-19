@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::dictionary::{self, Dictionaries};
 use crate::keymap::{self, Lang};
+use crate::snippets::{self, Snippet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stroke {
@@ -47,6 +48,7 @@ pub enum CorrectionKind {
     Typo,
     Telegram,
     Context,
+    Snippet,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +184,7 @@ pub struct EngineConfig {
     pub exceptions: BTreeSet<String>,
     pub custom_words: BTreeSet<String>,
     pub layout_rules: BTreeMap<String, Lang>,
+    pub snippets: Vec<Snippet>,
 }
 
 impl Default for EngineConfig {
@@ -199,6 +202,7 @@ impl Default for EngineConfig {
             exceptions: BTreeSet::new(),
             custom_words: BTreeSet::new(),
             layout_rules: BTreeMap::new(),
+            snippets: Vec::new(),
         }
     }
 }
@@ -217,6 +221,8 @@ pub struct Engine {
     telegram: bool,
     context_lang: Option<Lang>,
     deferred: Option<Deferred>,
+    snippet_buffer: Vec<char>,
+    snippet_start_known: bool,
 }
 
 impl Default for Engine {
@@ -241,6 +247,8 @@ impl Engine {
             telegram: false,
             context_lang: None,
             deferred: None,
+            snippet_buffer: Vec::new(),
+            snippet_start_known: true,
         }
     }
 
@@ -255,6 +263,7 @@ impl Engine {
         self.clear_undo();
         self.context_lang = None;
         self.deferred = None;
+        self.reset_snippet_buffer(true);
     }
 
     pub fn reset(&mut self) {
@@ -264,6 +273,51 @@ impl Engine {
         self.clear_undo();
         self.context_lang = None;
         self.deferred = None;
+        self.reset_snippet_buffer(true);
+    }
+
+    fn reset_snippet_buffer(&mut self, start_known: bool) {
+        self.snippet_buffer.clear();
+        self.snippet_start_known = start_known;
+    }
+
+    fn push_snippet_char(&mut self, ch: char) {
+        self.snippet_buffer.push(ch);
+        if self.snippet_buffer.len() > snippets::MAX_BUFFER_CHARS {
+            self.snippet_buffer.remove(0);
+            self.snippet_start_known = false;
+        }
+    }
+
+    fn pop_snippet_char(&mut self) {
+        if self.snippet_buffer.pop().is_none() {
+            self.snippet_start_known = false;
+        }
+    }
+
+    fn snippet_protected(&self) -> bool {
+        snippets::protects_typing(
+            &self.config.snippets,
+            &self.snippet_buffer,
+            self.snippet_start_known,
+        )
+    }
+
+    fn push_snippet_boundary(&mut self, trigger: Trigger) {
+        if trigger_is_word_boundary(trigger) {
+            self.reset_snippet_buffer(true);
+        } else if let Trigger::Text(ch) = trigger {
+            self.push_snippet_char(ch);
+        }
+    }
+
+    fn reset_snippet_after_screen_change(&mut self, trigger: Trigger) {
+        if trigger_is_word_boundary(trigger) {
+            self.reset_snippet_buffer(true);
+        } else if let Trigger::Text(ch) = trigger {
+            self.reset_snippet_buffer(false);
+            self.push_snippet_char(ch);
+        }
     }
 
     fn clear_undo(&mut self) {
@@ -384,6 +438,7 @@ impl Engine {
         self.tail.clear();
         self.deleting = None;
         self.protected = None;
+        self.reset_snippet_buffer(false);
         UndoOutcome::Ready(plan)
     }
 
@@ -399,6 +454,7 @@ impl Engine {
     ) -> Outcome {
         let Some(lang) = lang else {
             self.word = None;
+            self.reset_snippet_buffer(false);
             return Outcome::default();
         };
 
@@ -406,8 +462,10 @@ impl Engine {
             .filter(|ch| ch.is_alphabetic() || *ch == '\'')
         else {
             self.word = None;
+            self.reset_snippet_buffer(false);
             return Outcome::default();
         };
+        self.push_snippet_char(ch);
         self.deleting = None;
 
         if self.telegram {
@@ -429,6 +487,7 @@ impl Engine {
                     shifted,
                     caps,
                 });
+                self.reset_snippet_buffer(false);
                 return Outcome {
                     suppress: true,
                     injection: Some(Injection {
@@ -463,24 +522,28 @@ impl Engine {
             return Outcome::default();
         }
 
-        if early_switched && !rolled_back {
-            if let Some(injection) = self.rollback_injection(now) {
-                return Outcome {
-                    suppress: true,
-                    injection: Some(injection),
-                };
-            }
-        } else if self.config.early_switch
-            && !early_switched
-            && !rolled_back
-            && len >= self.config.early_threshold
-            && !self.is_protected_prefix()
-        {
-            if let Some(injection) = self.early_injection(now) {
-                return Outcome {
-                    suppress: true,
-                    injection: Some(injection),
-                };
+        if !self.snippet_protected() {
+            if early_switched && !rolled_back {
+                if let Some(injection) = self.rollback_injection(now) {
+                    self.reset_snippet_buffer(false);
+                    return Outcome {
+                        suppress: true,
+                        injection: Some(injection),
+                    };
+                }
+            } else if self.config.early_switch
+                && !early_switched
+                && !rolled_back
+                && len >= self.config.early_threshold
+                && !self.is_protected_prefix()
+            {
+                if let Some(injection) = self.early_injection(now) {
+                    self.reset_snippet_buffer(false);
+                    return Outcome {
+                        suppress: true,
+                        injection: Some(injection),
+                    };
+                }
             }
         }
 
@@ -493,6 +556,7 @@ impl Engine {
 
     /// A separator was pressed. The word is finalized and, when needed, the
     /// separator key is suppressed and replayed after the corrected word.
+    #[cfg(test)]
     pub fn on_trigger(
         &mut self,
         scan: u8,
@@ -501,14 +565,119 @@ impl Engine {
         lang: Lang,
         now: Instant,
     ) -> Outcome {
+        self.on_trigger_rendered(scan, shifted, caps, lang, now, &mut |_| None)
+    }
+
+    /// Like [`Engine::on_trigger`], but lets the caller expand a snippet found
+    /// before the boundary. Returning `None` from `render` falls back to normal
+    /// autocorrection.
+    pub fn on_trigger_rendered(
+        &mut self,
+        scan: u8,
+        shifted: bool,
+        caps: bool,
+        lang: Lang,
+        now: Instant,
+        render: &mut dyn FnMut(&Snippet) -> Option<String>,
+    ) -> Outcome {
         if !self.config.enabled || !self.auto {
             self.word = None;
+            match Trigger::from_scan(scan, shifted, caps, lang) {
+                Some(trigger) => self.push_snippet_boundary(trigger),
+                None => self.reset_snippet_buffer(false),
+            }
             return Outcome::default();
         }
         let Some(trigger) = Trigger::from_scan(scan, shifted, caps, lang) else {
             self.word = None;
+            self.reset_snippet_buffer(false);
             return Outcome::default();
         };
+
+        let word_boundary = trigger_is_word_boundary(trigger);
+        let continues = match trigger {
+            Trigger::Text(ch) if !word_boundary => snippets::continues(
+                &self.config.snippets,
+                &self.snippet_buffer,
+                self.snippet_start_known,
+                ch,
+            ),
+            _ => false,
+        };
+
+        if word_boundary || !continues {
+            if let Some(found) = snippets::find(
+                &self.config.snippets,
+                &self.snippet_buffer,
+                self.snippet_start_known,
+            ) {
+                let snippet = found.snippet.clone();
+                if let Some(rendered) = render(&snippet) {
+                    return self.expand_snippet(&snippet, rendered, trigger, lang);
+                }
+            }
+        }
+        self.push_snippet_boundary(trigger);
+        if continues
+            && snippets::anchored_prefix(
+                &self.config.snippets,
+                &self.snippet_buffer,
+                self.snippet_start_known,
+            )
+        {
+            // The punctuation is part of a trigger typed from the start of
+            // the word (for example `user.` for `user.mail`). Keep the prefix
+            // intact instead of letting autocorrection rewrite it.
+            self.word = None;
+            self.pending = None;
+            self.deferred = None;
+            self.telegram = false;
+            self.deleting = None;
+            self.protected = None;
+            self.context_lang = None;
+            self.append_tail_trigger(trigger);
+            return Outcome::default();
+        }
+
+        let outcome = self.process_trigger(trigger, lang, now);
+        if outcome.injection.is_some() {
+            self.reset_snippet_after_screen_change(trigger);
+        }
+        outcome
+    }
+
+    fn expand_snippet(
+        &mut self,
+        snippet: &Snippet,
+        rendered: String,
+        boundary: Trigger,
+        lang: Lang,
+    ) -> Outcome {
+        self.word = None;
+        self.pending = None;
+        self.deferred = None;
+        self.telegram = false;
+        self.context_lang = None;
+        self.clear_undo();
+        self.completed = Some(Completed {
+            original: snippet.trigger.clone(),
+            replacement: rendered.clone(),
+            kind: CorrectionKind::Snippet,
+        });
+        self.reset_snippet_after_screen_change(boundary);
+        Outcome {
+            suppress: true,
+            injection: Some(Injection {
+                backspaces: utf16_len(&snippet.trigger),
+                text: rendered,
+                trigger: Some(boundary),
+                target: lang,
+                kind: CorrectionKind::Snippet,
+            }),
+        }
+    }
+
+    fn process_trigger(&mut self, trigger: Trigger, lang: Lang, now: Instant) -> Outcome {
         if self.config.telegram_at
             && lang == Lang::Ru
             && trigger == Trigger::Text('"')
@@ -613,6 +782,7 @@ impl Engine {
     }
 
     pub fn on_backspace(&mut self) {
+        self.pop_snippet_char();
         self.telegram = false;
         self.deferred = None;
         if self.word.is_some() {
@@ -664,6 +834,7 @@ impl Engine {
 
     /// A printable character that does not belong to a word (a digit or `-`).
     pub fn on_nonletter(&mut self, ch: char, now: Instant) {
+        self.push_snippet_char(ch);
         self.telegram = false;
         self.deferred = None;
         self.context_lang = None;
@@ -684,6 +855,9 @@ impl Engine {
     /// and optionally correct it.
     pub fn tick(&mut self, now: Instant) -> Option<Injection> {
         if !self.config.enabled || !self.auto {
+            return None;
+        }
+        if self.snippet_protected() {
             return None;
         }
         let idle = {
@@ -717,6 +891,7 @@ impl Engine {
                 None
             };
             if let Some(injection) = injection {
+                self.reset_snippet_buffer(false);
                 return Some(injection);
             }
             self.deferred = None;
@@ -736,6 +911,7 @@ impl Engine {
             injection.kind,
             now,
         );
+        self.reset_snippet_buffer(false);
         Some(injection)
     }
 
@@ -750,6 +926,7 @@ impl Engine {
         self.pending = None;
         self.deleting = None;
         self.deferred = None;
+        self.reset_snippet_buffer(false);
         let typed = word.render(word.lang);
         let target = word.lang.other();
         self.context_lang = Some(target);
@@ -1196,6 +1373,13 @@ fn looks_like_word(word: &str) -> bool {
         && word.chars().any(|ch| ch.is_alphabetic())
 }
 
+fn trigger_is_word_boundary(trigger: Trigger) -> bool {
+    match trigger {
+        Trigger::Enter | Trigger::Tab => true,
+        Trigger::Text(ch) => ch.is_whitespace(),
+    }
+}
+
 fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
@@ -1251,6 +1435,86 @@ mod tests {
 
     fn type_scan_lang(engine: &mut Engine, scan: u8, lang: Lang) {
         let _ = engine.on_key(scan, false, false, Some(lang), Instant::now());
+    }
+
+    fn snippet_engine(snippets: Vec<Snippet>) -> Engine {
+        Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            correct_typos: false,
+            snippets,
+            ..EngineConfig::default()
+        })
+    }
+
+    fn scan_en(ch: char) -> (u8, bool) {
+        if ch.is_ascii_alphabetic() {
+            let shifted = ch.is_ascii_uppercase();
+            let scan = match ch.to_ascii_lowercase() {
+                'a' => 0x1E,
+                'b' => 0x30,
+                'c' => 0x2E,
+                'd' => 0x20,
+                'e' => 0x12,
+                'f' => 0x21,
+                'g' => 0x22,
+                'h' => 0x23,
+                'i' => 0x17,
+                'j' => 0x24,
+                'k' => 0x25,
+                'l' => 0x26,
+                'm' => 0x32,
+                'n' => 0x31,
+                'o' => 0x18,
+                'p' => 0x19,
+                'q' => 0x10,
+                'r' => 0x13,
+                's' => 0x1F,
+                't' => 0x14,
+                'u' => 0x16,
+                'v' => 0x2F,
+                'w' => 0x11,
+                'x' => 0x2D,
+                'y' => 0x15,
+                'z' => 0x2C,
+                _ => unreachable!(),
+            };
+            return (scan, shifted);
+        }
+        match ch {
+            ' ' => (0x39, false),
+            '\n' => (0x1C, false),
+            '\t' => (0x0F, false),
+            ';' => (0x27, false),
+            '\'' => (0x28, false),
+            '"' => (0x28, true),
+            '.' => (0x34, false),
+            '>' => (0x34, true),
+            ',' => (0x33, false),
+            '!' => (0x02, true),
+            '(' => (0x0A, true),
+            '-' => (0x0C, false),
+            _ => panic!("no test scan for {ch:?}"),
+        }
+    }
+
+    fn type_plain(engine: &mut Engine, text: &str) {
+        for ch in text.chars() {
+            if ch.is_ascii_digit() {
+                engine.on_nonletter(ch, Instant::now());
+                continue;
+            }
+            let (scan, shifted) = scan_en(ch);
+            let outcome = if ch.is_alphabetic() || ch == '\'' {
+                engine.on_key(scan, shifted, false, Some(Lang::En), Instant::now())
+            } else {
+                engine.on_trigger(scan, shifted, false, Lang::En, Instant::now())
+            };
+            assert!(
+                outcome.injection.is_none(),
+                "unexpected injection while typing {ch:?}: {outcome:?}"
+            );
+        }
     }
 
     #[test]
@@ -1717,5 +1981,515 @@ mod tests {
         assert_eq!(injection.kind, CorrectionKind::Typo);
         assert_eq!(injection.target, Lang::En);
         assert_eq!(injection.backspaces, 7);
+    }
+
+    #[test]
+    fn snippet_expands_on_space_with_rendered_text_and_metadata() {
+        let mut engine = snippet_engine(vec![
+            Snippet::new("addr", "Street Address"),
+            Snippet::new(";sig", "signed"),
+        ]);
+        type_plain(&mut engine, "addr");
+        let mut seen_trigger = None;
+        let mut render = |snippet: &Snippet| {
+            seen_trigger = Some(snippet.trigger.clone());
+            Some(format!("[{}]", snippet.replacement))
+        };
+        let outcome =
+            engine.on_trigger_rendered(0x39, false, false, Lang::En, Instant::now(), &mut render);
+        assert_eq!(seen_trigger.as_deref(), Some("addr"));
+        assert!(outcome.suppress);
+        let injection = outcome.injection.expect("snippet injection");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.backspaces, 4);
+        assert_eq!(injection.text, "[Street Address]");
+        assert_eq!(injection.trigger, Some(Trigger::Text(' ')));
+        assert_eq!(injection.target, Lang::En);
+        assert_eq!(engine.corrected_words(), 0);
+        assert!(!engine.has_word());
+        let completed = engine.take_completed().expect("completed snippet");
+        assert_eq!(completed.original, "addr");
+        assert_eq!(completed.kind, CorrectionKind::Snippet);
+        assert!(matches!(
+            engine.undo(Instant::now()),
+            UndoOutcome::Refused(_)
+        ));
+    }
+
+    #[test]
+    fn snippet_backspaces_count_utf16_units() {
+        let mut engine = snippet_engine(vec![Snippet::new("😀x", "done")]);
+        engine.snippet_buffer = "😀x".chars().collect();
+        engine.snippet_start_known = true;
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("done".to_string()),
+        );
+        let injection = outcome.injection.expect("snippet injection");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.backspaces, 3);
+        assert_eq!(injection.text, "done");
+    }
+
+    #[test]
+    fn snippet_takes_precedence_over_autocorrection_and_falls_back() {
+        let snippets = vec![Snippet::new("ghbdtn", "сниппет")];
+        let mut engine = Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            snippets: snippets.clone(),
+            ..EngineConfig::default()
+        });
+        for scan in GHBDTN {
+            type_scan(&mut engine, scan, false);
+        }
+        let mut render = |_snippet: &Snippet| Some("сниппет".to_string());
+        let outcome =
+            engine.on_trigger_rendered(0x39, false, false, Lang::En, Instant::now(), &mut render);
+        let injection = outcome.injection.expect("snippet");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.text, "сниппет");
+        assert_eq!(injection.backspaces, 6);
+        assert_eq!(engine.corrected_words(), 0);
+
+        let mut fallback = Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            snippets,
+            ..EngineConfig::default()
+        });
+        for scan in GHBDTN {
+            type_scan(&mut fallback, scan, false);
+        }
+        let outcome = fallback.on_trigger(0x39, false, false, Lang::En, Instant::now());
+        let injection = outcome.injection.expect("autocorrection fallback");
+        assert_eq!(injection.kind, CorrectionKind::Trigger);
+        assert_eq!(injection.text, "привет");
+        assert_eq!(injection.backspaces, 6);
+        assert_eq!(fallback.corrected_words(), 1);
+    }
+
+    #[test]
+    fn snippet_waits_while_punctuation_continues_its_trigger() {
+        let mut engine = snippet_engine(vec![
+            Snippet::new("user.mail", "user@example.test"),
+            Snippet::new("->", "arrow"),
+        ]);
+        type_plain(&mut engine, "user");
+        let mut calls = 0;
+        let outcome = engine.on_trigger_rendered(
+            0x34,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| {
+                calls += 1;
+                Some("wrong".to_string())
+            },
+        );
+        assert!(outcome.injection.is_none());
+        assert_eq!(calls, 0);
+        type_plain(&mut engine, "mail");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("user@example.test".to_string()),
+        );
+        let injection = outcome.injection.expect("full dotted trigger");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.text, "user@example.test");
+        assert_eq!(injection.backspaces, 9);
+
+        let mut arrow = snippet_engine(vec![Snippet::new("->", "arrow")]);
+        type_plain(&mut arrow, "->");
+        let outcome = arrow.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("arrow".to_string()),
+        );
+        assert_eq!(outcome.injection.expect("arrow").backspaces, 2);
+    }
+
+    #[test]
+    fn snippet_punctuation_boundary_keeps_context_and_sign_start_matches() {
+        let mut engine = snippet_engine(vec![
+            Snippet::new(";sig", "signed"),
+            Snippet::new("addr", "address"),
+            Snippet::new(".eml", "mail"),
+        ]);
+        type_plain(&mut engine, ";sig");
+        let outcome = engine.on_trigger_rendered(
+            0x02,
+            true,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("signed".to_string()),
+        );
+        let injection = outcome.injection.expect("snippet on punctuation");
+        assert_eq!(injection.trigger, Some(Trigger::Text('!')));
+        assert_eq!(injection.backspaces, 4);
+        assert_eq!(engine.snippet_buffer, vec!['!']);
+        assert!(!engine.snippet_start_known);
+
+        type_plain(&mut engine, "addr");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("should not expand".to_string()),
+        );
+        assert!(outcome.injection.is_none());
+
+        let mut sign = snippet_engine(vec![Snippet::new(".eml", "mail")]);
+        type_plain(&mut sign, "x.");
+        type_plain(&mut sign, "eml");
+        let outcome = sign.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("user@example.test".to_string()),
+        );
+        let injection = outcome.injection.expect("sign-start snippet");
+        assert_eq!(injection.text, "user@example.test");
+        assert_eq!(injection.backspaces, 4);
+    }
+
+    #[test]
+    fn snippet_requires_word_start_and_matches_case_sensitively() {
+        let mut engine = snippet_engine(vec![
+            Snippet::new("addr", "address"),
+            Snippet::new("ADDR", "upper"),
+        ]);
+        type_plain(&mut engine, "xaddr");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("should not expand".to_string()),
+        );
+        assert!(outcome.injection.is_none());
+
+        let mut engine = snippet_engine(vec![
+            Snippet::new("addr", "address"),
+            Snippet::new("ADDR", "upper"),
+        ]);
+        type_plain(&mut engine, "(addr");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |snippet: &Snippet| Some(format!("<{}>", snippet.replacement)),
+        );
+        assert_eq!(outcome.injection.expect("lowercase").text, "<address>");
+
+        type_plain(&mut engine, "ADDR");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |snippet: &Snippet| Some(format!("<{}>", snippet.replacement)),
+        );
+        assert_eq!(outcome.injection.expect("uppercase").text, "<upper>");
+
+        let mut wrong_case = snippet_engine(vec![Snippet::new("addr", "address")]);
+        type_plain(&mut wrong_case, "Addr");
+        let outcome = wrong_case.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("should not expand".to_string()),
+        );
+        assert!(outcome.injection.is_none());
+    }
+
+    #[test]
+    fn snippet_buffer_tracks_backspace_and_caps_its_length() {
+        let mut engine = snippet_engine(vec![Snippet::new("addr", "address")]);
+        type_plain(&mut engine, "adx");
+        engine.on_backspace();
+        assert_eq!(engine.snippet_buffer, vec!['a', 'd']);
+        assert!(engine.snippet_start_known);
+        type_plain(&mut engine, "dr");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("address".to_string()),
+        );
+        assert_eq!(outcome.injection.expect("expanded").backspaces, 4);
+
+        engine.reset();
+        engine.on_backspace();
+        assert!(engine.snippet_buffer.is_empty());
+        assert!(!engine.snippet_start_known);
+        type_plain(&mut engine, "addr");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("address".to_string()),
+        );
+        assert!(outcome.injection.is_none());
+
+        engine.reset();
+        for _ in 0..snippets::MAX_BUFFER_CHARS {
+            engine.on_nonletter('1', Instant::now());
+        }
+        assert_eq!(engine.snippet_buffer.len(), snippets::MAX_BUFFER_CHARS);
+        assert!(engine.snippet_start_known);
+        engine.on_nonletter('2', Instant::now());
+        assert_eq!(engine.snippet_buffer.len(), snippets::MAX_BUFFER_CHARS);
+        assert_eq!(engine.snippet_buffer.last(), Some(&'2'));
+        assert!(!engine.snippet_start_known);
+    }
+
+    #[test]
+    fn snippet_protects_typing_from_early_switch_and_pause() {
+        let mut engine = Engine::new(EngineConfig {
+            early_switch: true,
+            early_threshold: 4,
+            use_context: false,
+            snippets: vec![Snippet::new("ghbdtn", "сниппет")],
+            ..EngineConfig::default()
+        });
+        for scan in GHBDTN {
+            let outcome = engine.on_key(scan, false, false, Some(Lang::En), Instant::now());
+            assert!(outcome.injection.is_none());
+        }
+        assert_eq!(engine.word_len(), 6);
+        assert_eq!(engine.corrected_words(), 0);
+        let late = Instant::now() + Duration::from_millis(800);
+        assert!(engine.tick(late).is_none());
+        assert_eq!(engine.word_len(), 6);
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("сниппет".to_string()),
+        );
+        assert_eq!(
+            outcome.injection.expect("snippet after pause").kind,
+            CorrectionKind::Snippet
+        );
+    }
+
+    #[test]
+    fn snippet_protects_typing_from_rollback() {
+        let mut engine = Engine::new(EngineConfig {
+            early_switch: true,
+            early_threshold: 4,
+            snippets: vec![Snippet::new("'sig", "signed")],
+            ..EngineConfig::default()
+        });
+        let mut early = None;
+        for scan in &GHBDTN[..4] {
+            let outcome = engine.on_key(*scan, false, false, Some(Lang::En), Instant::now());
+            if outcome.injection.is_some() {
+                early = outcome.injection;
+            }
+        }
+        assert_eq!(early.expect("early switch").kind, CorrectionKind::Early);
+        assert_eq!(engine.snippet_buffer.len(), 0);
+        engine.config.custom_words.insert("ghbd'x".to_string());
+        let outcome = engine.on_key(0x28, false, false, Some(Lang::En), Instant::now());
+        assert!(outcome.injection.is_none());
+        assert!(engine
+            .word
+            .as_ref()
+            .is_some_and(|word| word.early_switched && !word.rolled_back));
+
+        let mut control = Engine::new(EngineConfig {
+            early_switch: true,
+            early_threshold: 4,
+            ..EngineConfig::default()
+        });
+        let mut early = None;
+        for scan in &GHBDTN[..4] {
+            let outcome = control.on_key(*scan, false, false, Some(Lang::En), Instant::now());
+            if outcome.injection.is_some() {
+                early = outcome.injection;
+            }
+        }
+        assert_eq!(early.expect("early switch").kind, CorrectionKind::Early);
+        control.config.custom_words.insert("ghbd'x".to_string());
+        let outcome = control.on_key(0x28, false, false, Some(Lang::En), Instant::now());
+        assert_eq!(
+            outcome.injection.expect("control rollback").kind,
+            CorrectionKind::Rollback
+        );
+    }
+
+    #[test]
+    fn snippet_expands_on_enter_and_tab_and_clears_undo() {
+        let mut engine = snippet_engine(vec![Snippet::new("addr", "line1\nline2")]);
+        type_plain(&mut engine, "addr");
+        let outcome = engine.on_trigger_rendered(
+            0x1C,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |snippet: &Snippet| Some(snippet.replacement.clone()),
+        );
+        let injection = outcome.injection.expect("enter snippet");
+        assert_eq!(injection.trigger, Some(Trigger::Enter));
+        assert_eq!(injection.text, "line1\nline2");
+        assert_eq!(injection.backspaces, 4);
+
+        let mut tab = snippet_engine(vec![Snippet::new("addr", "tabbed")]);
+        type_plain(&mut tab, "addr");
+        let outcome = tab.on_trigger_rendered(
+            0x0F,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("tabbed".to_string()),
+        );
+        assert_eq!(
+            outcome.injection.expect("tab snippet").trigger,
+            Some(Trigger::Tab)
+        );
+
+        let mut undo = Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            snippets: vec![Snippet::new("addr", "address")],
+            ..EngineConfig::default()
+        });
+        for scan in GHBDTN {
+            type_scan(&mut undo, scan, false);
+        }
+        let correction = undo
+            .on_trigger(0x39, false, false, Lang::En, Instant::now())
+            .injection
+            .expect("initial correction");
+        assert_eq!(correction.kind, CorrectionKind::Trigger);
+        assert_eq!(undo.corrected_words(), 1);
+        let _ = undo.take_completed();
+        type_plain(&mut undo, "addr");
+        let outcome = undo.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("address".to_string()),
+        );
+        assert_eq!(
+            outcome.injection.expect("snippet").kind,
+            CorrectionKind::Snippet
+        );
+        assert_eq!(undo.corrected_words(), 1);
+        assert!(matches!(undo.undo(Instant::now()), UndoOutcome::Refused(_)));
+    }
+
+    #[test]
+    fn snippet_continuing_punctuation_protects_trigger_prefix_from_typo() {
+        let mut engine = Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            snippets: vec![Snippet::new("recieve.mail", "user@example.test")],
+            ..EngineConfig::default()
+        });
+        type_plain(&mut engine, "recieve");
+        assert_eq!(engine.corrected_words(), 0);
+        let outcome = engine.on_trigger_rendered(
+            0x34,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("wrong".to_string()),
+        );
+        assert!(outcome.injection.is_none());
+        assert_eq!(engine.corrected_words(), 0);
+        assert_eq!(
+            engine.snippet_buffer,
+            "recieve.".chars().collect::<Vec<_>>()
+        );
+        assert!(engine.snippet_start_known);
+        type_plain(&mut engine, "mail");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |snippet: &Snippet| Some(snippet.replacement.clone()),
+        );
+        let injection = outcome.injection.expect("full dotted trigger");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.text, "user@example.test");
+        assert_eq!(injection.backspaces, 12);
+    }
+
+    #[test]
+    fn sign_start_snippet_keeps_autocorrection_on_the_dot_boundary() {
+        let mut engine = Engine::new(EngineConfig {
+            early_switch: false,
+            use_context: false,
+            snippets: vec![Snippet::new(".eml", "example.test")],
+            ..EngineConfig::default()
+        });
+        type_plain(&mut engine, "recieve");
+        let outcome = engine.on_trigger_rendered(
+            0x34,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |_snippet: &Snippet| Some("wrong".to_string()),
+        );
+        let injection = outcome.injection.expect("typo before sign-start snippet");
+        assert_eq!(injection.kind, CorrectionKind::Typo);
+        assert_eq!(injection.text, "receive");
+        assert_eq!(injection.backspaces, 7);
+        assert_eq!(injection.trigger, Some(Trigger::Text('.')));
+        assert_eq!(engine.snippet_buffer, vec!['.']);
+        assert!(!engine.snippet_start_known);
+        type_plain(&mut engine, "eml");
+        let outcome = engine.on_trigger_rendered(
+            0x39,
+            false,
+            false,
+            Lang::En,
+            Instant::now(),
+            &mut |snippet: &Snippet| Some(snippet.replacement.clone()),
+        );
+        let injection = outcome.injection.expect("sign-start snippet");
+        assert_eq!(injection.kind, CorrectionKind::Snippet);
+        assert_eq!(injection.backspaces, 4);
+        assert_eq!(injection.text, "example.test");
     }
 }

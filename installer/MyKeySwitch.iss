@@ -46,7 +46,9 @@ Name: "autostart"; Description: "Запускать MyKeySwitch при вход�
 Source: "..\target\release\mykeyswitch.exe"; DestDir: "{app}"; DestName: "MyKeySwitch.exe"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\dict\FrequencyWords-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\assets\dict\NOTICE.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\flags\LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]

@@ -7,6 +7,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_PAUSE,
 };
 
+use crate::snippets::{self, Snippet};
+
 pub const CONFIG_VERSION: u32 = 2;
 pub const CONFIG_BACKUP_KEEP: usize = 10;
 
@@ -348,7 +350,7 @@ pub struct Interface {
     pub window_y: Option<i32>,
     /// Stable UI page key: layouts, autocorrect, exceptions, data, interface.
     pub settings_tab: String,
-    /// Stable data page key: history, rules, words.
+    /// Stable data page key: history, rules, words, snippets.
     pub data_mode: String,
 }
 
@@ -379,6 +381,7 @@ pub struct Config {
     pub autocorrect: Autocorrect,
     pub exceptions: Exceptions,
     pub rules: Rules,
+    pub snippets: Vec<Snippet>,
     pub history: History,
     pub notifications: Notifications,
     pub updates: Updates,
@@ -397,6 +400,7 @@ impl Default for Config {
             autocorrect: Autocorrect::default(),
             exceptions: Exceptions::default(),
             rules: Rules::default(),
+            snippets: Vec::new(),
             history: History::default(),
             notifications: Notifications::default(),
             updates: Updates::default(),
@@ -446,6 +450,7 @@ impl Config {
                     config.autocorrect.enabled = false;
                 }
                 config.exceptions.rebuild_cache();
+                config.snippets = snippets::sanitize_list(&config.snippets);
                 config.history.limit = crate::history::clamp_limit(config.history.limit);
                 config
             }
@@ -480,12 +485,13 @@ impl Config {
         let Some(object) = value.as_object() else {
             anyhow::bail!("Корневой элемент должен быть объектом JSON.");
         };
-        const KNOWN_FIELDS: [&str; 9] = [
+        const KNOWN_FIELDS: [&str; 10] = [
             "version",
             "hotkeys",
             "autocorrect",
             "exceptions",
             "rules",
+            "snippets",
             "history",
             "notifications",
             "updates",
@@ -506,6 +512,8 @@ impl Config {
                 .map_err(|error| anyhow::anyhow!("Некорректное сочетание для {klid}: {error}"))?;
         }
         config.exceptions.rebuild_cache();
+        config.snippets = snippets::validate_list(&config.snippets)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         config.history.limit = crate::history::clamp_limit(config.history.limit);
         config.new_install = false;
         Ok(config)
@@ -914,5 +922,72 @@ mod tests {
         assert!(config.migrated_from_v1);
         assert!(!config.autocorrect.enabled);
         assert_eq!(config.hotkeys.len(), 1);
+    }
+
+    #[test]
+    fn snippets_roundtrip_and_load_sanitizes() {
+        let dir = temp_path("snippets");
+        let path = dir.join("config.json");
+        let config = Config {
+            snippets: vec![
+                Snippet::new(";sig", "line1\nline2"),
+                Snippet {
+                    trigger: "off".to_string(),
+                    replacement: "disabled".to_string(),
+                    enabled: false,
+                },
+            ],
+            ..Config::default()
+        };
+        config.save_to_path(&path).expect("save");
+        let loaded = Config::load_from_path(&path);
+        assert_eq!(loaded.snippets, config.snippets);
+
+        fs::write(
+            &path,
+            r#"{"version":2,"snippets":[
+                {"trigger":" ;ok ","replacement":"yes\r\nno","enabled":false},
+                {"trigger":";ok","replacement":"duplicate"},
+                {"trigger":"bad space","replacement":"no"},
+                {"trigger":";empty","replacement":"\u0007"},
+                {"trigger":";missing-enabled","replacement":"ok"}
+            ]}"#,
+        )
+        .expect("write config");
+        let loaded = Config::load_from_path(&path);
+        assert_eq!(
+            loaded.snippets,
+            vec![
+                Snippet {
+                    trigger: ";ok".to_string(),
+                    replacement: "yes\nno".to_string(),
+                    enabled: false,
+                },
+                Snippet::new(";missing-enabled", "ok"),
+            ]
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parse_import_recognizes_and_strictly_validates_snippets() {
+        let imported =
+            Config::parse_import(r#"{"snippets":[{"trigger":" ;sig ","replacement":"a\r\nb"}]}"#)
+                .expect("snippets-only import");
+        assert_eq!(imported.snippets, vec![Snippet::new(";sig", "a\nb")]);
+
+        assert!(Config::parse_import(r#"{"snippets":[]}"#).is_ok());
+        assert!(Config::parse_import(
+            r#"{"snippets":[{"trigger":"bad space","replacement":"x"}]}"#
+        )
+        .is_err());
+        assert!(Config::parse_import(
+            r#"{"snippets":[{"trigger":"a","replacement":"x"},{"trigger":" a ","replacement":"y"}]}"#
+        )
+        .is_err());
+        assert!(
+            Config::parse_import(r#"{"snippets":[{"trigger":"a","replacement":"\u0007"}]}"#)
+                .is_err()
+        );
     }
 }

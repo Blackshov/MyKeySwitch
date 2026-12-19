@@ -1,8 +1,9 @@
 //! Local frequency dictionaries used for layout correction and typo checks.
 //!
-//! Data: FrequencyWords by Hermit Dave, MIT license. See
-//! `assets/dict/FrequencyWords-LICENSE.txt`. Only aggregated word frequencies
-//! are embedded; no user text is sent anywhere.
+//! Data: FrequencyWords by Hermit Dave. Repository code is MIT; frequency
+//! content is CC BY-SA 4.0 (OpenSubtitles 2018 via OPUS). See
+//! `assets/dict/FrequencyWords-LICENSE.txt` and `assets/dict/NOTICE.md`. Only
+//! aggregated word frequencies are embedded; no user text is sent anywhere.
 
 use std::sync::OnceLock;
 

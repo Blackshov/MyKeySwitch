@@ -40,6 +40,7 @@ use crate::dictionary;
 use crate::history;
 use crate::hotkeys;
 use crate::processes;
+use crate::snippets;
 use crate::theme;
 use crate::tray;
 use crate::win32;
@@ -57,6 +58,7 @@ const PAGE_DATA: u8 = 4;
 const DATA_HISTORY: u8 = 0;
 const DATA_RULES: u8 = 1;
 const DATA_WORDS: u8 = 2;
+const DATA_SNIPPETS: u8 = 3;
 const DATA_HISTORY_VISIBLE_LIMIT: usize = 500;
 
 const LIST_ID: i32 = 200;
@@ -123,6 +125,10 @@ const BTN_RESET_CONFIG: i32 = 172;
 const BTN_OPEN_LOG: i32 = 173;
 const BTN_COPY_DIAG: i32 = 174;
 const BTN_BACKUPS: i32 = 175;
+const BTN_DATA_SNIPPETS: i32 = 176;
+const EDIT_SNIPPET_TRIGGER: i32 = 177;
+const EDIT_SNIPPET_TEXT: i32 = 178;
+const BTN_SNIPPET_ADD: i32 = 179;
 
 const BN_CLICKED: u32 = 0;
 const EN_CHANGE: u32 = 0x0300;
@@ -363,6 +369,8 @@ fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
 
 fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     let s = |value: i32| win32::scale(value, dpi);
+    let mode_width = (grid.width - grid.gap * 3) / 4;
+    let mode_left = |index: i32| grid.x1 + (mode_width + grid.gap) * index;
     let add_width = s(140);
     let edit_width = (grid.half_width - add_width - grid.gap).max(0);
     let limit_label_width = s(44);
@@ -375,26 +383,42 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     let search_left = grid.x1 + search_label_width + filter_gap;
     let search_width =
         (limit_edit_left - limit_label_width - filter_gap - filter_gap - search_left).max(s(120));
+    let trigger_label_width = s(58);
+    let text_label_width = s(44);
+    let snippet_gap = s(8);
+    let snippet_trigger_left = grid.x1 + trigger_label_width + snippet_gap;
+    let snippet_trigger_width = s(132);
+    let snippet_text_left =
+        snippet_trigger_left + snippet_trigger_width + snippet_gap + text_label_width + s(4);
+    let snippet_add_left = grid.right - add_width;
+    let snippet_text_width = (snippet_add_left - snippet_gap - snippet_text_left).max(s(140));
     vec![
         Placement {
             id: BTN_DATA_HISTORY,
-            left: grid.x1,
+            left: mode_left(0),
             top: s(132),
-            width: grid.col_width,
+            width: mode_width,
             height: s(32),
         },
         Placement {
             id: BTN_DATA_RULES,
-            left: grid.x2,
+            left: mode_left(1),
             top: s(132),
-            width: grid.col_width,
+            width: mode_width,
             height: s(32),
         },
         Placement {
             id: BTN_DATA_WORDS,
-            left: grid.x3,
+            left: mode_left(2),
             top: s(132),
-            width: grid.col_width,
+            width: mode_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_DATA_SNIPPETS,
+            left: mode_left(3),
+            top: s(132),
+            width: mode_width,
             height: s(32),
         },
         Placement {
@@ -416,6 +440,27 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
             left: apply_left,
             top: s(174),
             width: apply_width,
+            height: s(28),
+        },
+        Placement {
+            id: EDIT_SNIPPET_TRIGGER,
+            left: snippet_trigger_left,
+            top: s(174),
+            width: snippet_trigger_width,
+            height: s(28),
+        },
+        Placement {
+            id: EDIT_SNIPPET_TEXT,
+            left: snippet_text_left,
+            top: s(174),
+            width: snippet_text_width,
+            height: s(28),
+        },
+        Placement {
+            id: BTN_SNIPPET_ADD,
+            left: snippet_add_left,
+            top: s(174),
+            width: add_width,
             height: s(28),
         },
         Placement {
@@ -714,9 +759,11 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (BTN_DATA_HISTORY, "История"),
         (BTN_DATA_RULES, "Правила"),
         (BTN_DATA_WORDS, "Свои слова"),
+        (BTN_DATA_SNIPPETS, "Сниппеты"),
         (BTN_DATA_DELETE, "Удалить"),
         (BTN_DATA_ACTION, "В исключения"),
         (BTN_DATA_ADD, "Добавить слово"),
+        (BTN_SNIPPET_ADD, "Добавить сниппет"),
         (BTN_EXPORT_CONFIG, "Экспорт config.json"),
         (BTN_IMPORT_CONFIG, "Импорт config.json"),
         (BTN_RESET_CONFIG, "Сбросить настройки"),
@@ -765,6 +812,8 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
     create_edit(hwnd, hinstance, EDIT_DATA_WORD, single_line_edit())?;
     create_edit(hwnd, hinstance, EDIT_DATA_SEARCH, single_line_edit())?;
     create_edit(hwnd, hinstance, EDIT_HISTORY_LIMIT, single_line_edit())?;
+    create_edit(hwnd, hinstance, EDIT_SNIPPET_TRIGGER, single_line_edit())?;
+    create_edit(hwnd, hinstance, EDIT_SNIPPET_TEXT, single_line_edit())?;
     create_button(
         hwnd,
         hinstance,
@@ -806,6 +855,7 @@ fn data_mode_from_key(key: &str) -> u8 {
     match key {
         "rules" => DATA_RULES,
         "words" => DATA_WORDS,
+        "snippets" => DATA_SNIPPETS,
         _ => DATA_HISTORY,
     }
 }
@@ -814,6 +864,7 @@ fn data_mode_key(mode: u8) -> &'static str {
     match mode {
         DATA_RULES => "rules",
         DATA_WORDS => "words",
+        DATA_SNIPPETS => "snippets",
         _ => "history",
     }
 }
@@ -849,6 +900,8 @@ pub fn apply_control_themes(app: &App) {
         EDIT_DATA_WORD,
         EDIT_DATA_SEARCH,
         EDIT_HISTORY_LIMIT,
+        EDIT_SNIPPET_TRIGGER,
+        EDIT_SNIPPET_TEXT,
     ] {
         let control = unsafe { GetDlgItem(app.settings, id) };
         if !control.is_null() {
@@ -974,12 +1027,16 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_DATA_HISTORY,
         BTN_DATA_RULES,
         BTN_DATA_WORDS,
+        BTN_DATA_SNIPPETS,
         BTN_DATA_DELETE,
         BTN_DATA_ACTION,
         BTN_DATA_ADD,
+        BTN_SNIPPET_ADD,
         EDIT_DATA_WORD,
         EDIT_DATA_SEARCH,
         EDIT_HISTORY_LIMIT,
+        EDIT_SNIPPET_TRIGGER,
+        EDIT_SNIPPET_TEXT,
         BTN_HISTORY_LIMIT,
         BTN_EXPORT_CONFIG,
         BTN_IMPORT_CONFIG,
@@ -1237,6 +1294,7 @@ fn page_entries() -> Vec<(i32, u8)> {
         (BTN_DATA_HISTORY, PAGE_DATA),
         (BTN_DATA_RULES, PAGE_DATA),
         (BTN_DATA_WORDS, PAGE_DATA),
+        (BTN_DATA_SNIPPETS, PAGE_DATA),
         (BTN_DATA_DELETE, PAGE_DATA),
         (BTN_DATA_ACTION, PAGE_DATA),
         (EDIT_DATA_WORD, PAGE_DATA),
@@ -1244,6 +1302,9 @@ fn page_entries() -> Vec<(i32, u8)> {
         (EDIT_DATA_SEARCH, PAGE_DATA),
         (EDIT_HISTORY_LIMIT, PAGE_DATA),
         (BTN_HISTORY_LIMIT, PAGE_DATA),
+        (EDIT_SNIPPET_TRIGGER, PAGE_DATA),
+        (EDIT_SNIPPET_TEXT, PAGE_DATA),
+        (BTN_SNIPPET_ADD, PAGE_DATA),
         (BTN_BACKUPS, PAGE_MORE),
     ];
     entries.extend([
@@ -1714,6 +1775,23 @@ fn data_items(app: &App) -> Vec<String> {
                 format!("{word}  →  {label}")
             })
             .collect(),
+        DATA_SNIPPETS => app
+            .config
+            .snippets
+            .iter()
+            .map(|snippet| {
+                let preview = snippet
+                    .replacement
+                    .replace('\n', "\\n")
+                    .replace('\t', "\\t");
+                let suffix = if snippet.enabled {
+                    ""
+                } else {
+                    " (выключен)"
+                };
+                format!("{}  →  {}{}", snippet.trigger, preview, suffix)
+            })
+            .collect(),
         _ => app.config.rules.custom_words.clone(),
     }
 }
@@ -1728,6 +1806,7 @@ fn fill_data_controls(app: &mut App) {
         (BTN_DATA_HISTORY, "История", mode == DATA_HISTORY),
         (BTN_DATA_RULES, "Правила", mode == DATA_RULES),
         (BTN_DATA_WORDS, "Свои слова", mode == DATA_WORDS),
+        (BTN_DATA_SNIPPETS, "Сниппеты", mode == DATA_SNIPPETS),
     ] {
         set_control_text(
             hwnd,
@@ -1741,6 +1820,7 @@ fn fill_data_controls(app: &mut App) {
     }
     let show_words = mode == DATA_WORDS;
     let show_action = mode == DATA_HISTORY;
+    let show_snippets = mode == DATA_SNIPPETS;
     if field_text(hwnd, EDIT_DATA_SEARCH) != app.history_query {
         set_control_text(hwnd, EDIT_DATA_SEARCH, &app.history_query);
     }
@@ -1751,6 +1831,9 @@ fn fill_data_controls(app: &mut App) {
     for (id, visible) in [
         (EDIT_DATA_WORD, show_words),
         (BTN_DATA_ADD, show_words),
+        (EDIT_SNIPPET_TRIGGER, show_snippets),
+        (EDIT_SNIPPET_TEXT, show_snippets),
+        (BTN_SNIPPET_ADD, show_snippets),
         (BTN_DATA_ACTION, show_action),
         (EDIT_DATA_SEARCH, show_action),
         (EDIT_HISTORY_LIMIT, show_action),
@@ -1894,13 +1977,21 @@ fn delete_selected_data(app: &mut App) {
             app.config.rules.layout_rules.remove(&key);
             app.persist_settings(&format!("Правило для «{key}» удалено."));
         }
-        _ => {
+        DATA_WORDS => {
             if index >= app.config.rules.custom_words.len() {
                 return;
             }
             let word = app.config.rules.custom_words.remove(index);
             app.persist_settings(&format!("Слово «{word}» удалено."));
         }
+        DATA_SNIPPETS => {
+            if index >= app.config.snippets.len() {
+                return;
+            }
+            let snippet = app.config.snippets.remove(index);
+            app.persist_settings(&format!("Сниппет «{}» удалён.", snippet.trigger));
+        }
+        _ => {}
     }
 }
 
@@ -1957,6 +2048,37 @@ fn add_custom_word(app: &mut App) {
     app.config.rules.custom_words.push(word.clone());
     set_control_text(hwnd, EDIT_DATA_WORD, "");
     app.persist_settings(&format!("Слово «{word}» добавлено."));
+}
+
+fn add_snippet(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let hwnd = app.settings;
+    let raw_trigger = field_text(hwnd, EDIT_SNIPPET_TRIGGER);
+    let raw_text = field_text(hwnd, EDIT_SNIPPET_TEXT);
+    let (trigger, replacement) = match snippets::validate(&raw_trigger, &raw_text) {
+        Ok(pair) => pair,
+        Err(error) => {
+            app.set_status(error, true);
+            return;
+        }
+    };
+    if app
+        .config
+        .snippets
+        .iter()
+        .any(|snippet| snippet.trigger == trigger)
+    {
+        app.set_status(format!("Сниппет с триггером «{trigger}» уже есть."), true);
+        return;
+    }
+    app.config
+        .snippets
+        .push(snippets::Snippet::new(&trigger, &replacement));
+    set_control_text(hwnd, EDIT_SNIPPET_TRIGGER, "");
+    set_control_text(hwnd, EDIT_SNIPPET_TEXT, "");
+    app.persist_settings(&format!("Сниппет «{trigger}» добавлен."));
 }
 
 fn split_list(text: &str) -> Vec<String> {
@@ -2659,10 +2781,14 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, BTN_DATA_HISTORY),
             GetDlgItem(hwnd, BTN_DATA_RULES),
             GetDlgItem(hwnd, BTN_DATA_WORDS),
+            GetDlgItem(hwnd, BTN_DATA_SNIPPETS),
             GetDlgItem(hwnd, BTN_DATA_DELETE),
             GetDlgItem(hwnd, BTN_DATA_ACTION),
             GetDlgItem(hwnd, BTN_DATA_ADD),
+            GetDlgItem(hwnd, BTN_SNIPPET_ADD),
             GetDlgItem(hwnd, EDIT_DATA_WORD),
+            GetDlgItem(hwnd, EDIT_SNIPPET_TRIGGER),
+            GetDlgItem(hwnd, EDIT_SNIPPET_TEXT),
             GetDlgItem(hwnd, BTN_EXPORT_CONFIG),
             GetDlgItem(hwnd, BTN_IMPORT_CONFIG),
             GetDlgItem(hwnd, BTN_RESET_CONFIG),
@@ -2702,6 +2828,17 @@ fn update_buttons(app: &mut App) {
             EnableWindow(
                 data_add,
                 if data_mode == DATA_WORDS && !capture {
+                    1
+                } else {
+                    0
+                },
+            );
+        }
+        let snippet_add = GetDlgItem(hwnd, BTN_SNIPPET_ADD);
+        if !snippet_add.is_null() {
+            EnableWindow(
+                snippet_add,
+                if data_mode == DATA_SNIPPETS && !capture {
                     1
                 } else {
                     0
@@ -3161,9 +3298,17 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
                 "Правила раскладки",
                 "Запомненные двойным нажатием клавиши исправления. Выберите строку и нажмите «Удалить».",
             ),
-            _ => (
+            DATA_WORDS => (
                 "Свои слова",
                 "Слова, которые автокоррекция считает известными. Введите слово и нажмите «Добавить слово».",
+            ),
+            DATA_SNIPPETS => (
+                "Сниппеты",
+                "Триггер → текст. {date}, {date:ФОРМАТ}, {time}, {datetime}, {clipboard}; {{ }} — литералы.",
+            ),
+            _ => (
+                "История исправлений",
+                "Поиск по «было» или «стало»; показаны до 500 последних совпадений. Лимит хранения — 100–10 000 записей.",
             ),
         };
         win32::draw_text(
@@ -3218,6 +3363,46 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
                     hdc,
                     "Лимит:",
                     limit_label,
+                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.small_font,
+                    theme::text_muted(),
+                );
+            }
+        }
+        if app.settings_data_mode == DATA_SNIPPETS {
+            let grid = content_grid(right + m.margin, m.margin, dpi);
+            let placements = data_page_placements(&grid, dpi);
+            let trigger = placements
+                .iter()
+                .find(|placement| placement.id == EDIT_SNIPPET_TRIGGER);
+            let text = placements
+                .iter()
+                .find(|placement| placement.id == EDIT_SNIPPET_TEXT);
+            if let (Some(trigger), Some(text)) = (trigger, text) {
+                let trigger_label = RECT {
+                    left: m.margin,
+                    top: s(176),
+                    right: trigger.left - s(4),
+                    bottom: s(200),
+                };
+                win32::draw_text(
+                    hdc,
+                    "Триггер:",
+                    trigger_label,
+                    DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.small_font,
+                    theme::text_muted(),
+                );
+                let text_label = RECT {
+                    left: trigger.left + trigger.width + s(2),
+                    top: s(176),
+                    right: text.left - s(4),
+                    bottom: s(200),
+                };
+                win32::draw_text(
+                    hdc,
+                    "Текст:",
+                    text_label,
                     DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
                     app.small_font,
                     theme::text_muted(),
@@ -3973,9 +4158,11 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_DATA_HISTORY => switch_data_mode(app, DATA_HISTORY),
                     BTN_DATA_RULES => switch_data_mode(app, DATA_RULES),
                     BTN_DATA_WORDS => switch_data_mode(app, DATA_WORDS),
+                    BTN_DATA_SNIPPETS => switch_data_mode(app, DATA_SNIPPETS),
                     BTN_DATA_DELETE => delete_selected_data(app),
                     BTN_DATA_ACTION => add_history_to_exceptions(app),
                     BTN_DATA_ADD => add_custom_word(app),
+                    BTN_SNIPPET_ADD => add_snippet(app),
                     BTN_EXPORT_CONFIG => export_config(app),
                     BTN_IMPORT_CONFIG => import_config(app),
                     BTN_RESET_CONFIG => reset_config(app),
@@ -4238,7 +4425,7 @@ mod tests {
             let margin = win32::scale(24, dpi);
             let grid = content_grid(client_width(dpi), margin, dpi);
             let placements = data_page_placements(&grid, dpi);
-            assert_eq!(placements.len(), 11);
+            assert_eq!(placements.len(), 15);
             assert_inside("data page", &placements, dpi);
 
             let list = placements
@@ -4266,7 +4453,7 @@ mod tests {
             assert_eq!(list.top, win32::scale(208, dpi));
             assert!(search.bottom() + win32::scale(6, dpi) <= list.top);
 
-            for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS] {
+            for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
                 let visible: Vec<Placement> = placements
                     .iter()
                     .copied()
@@ -4274,6 +4461,9 @@ mod tests {
                         BTN_DATA_ACTION | EDIT_DATA_SEARCH | EDIT_HISTORY_LIMIT
                         | BTN_HISTORY_LIMIT => mode == DATA_HISTORY,
                         EDIT_DATA_WORD | BTN_DATA_ADD => mode == DATA_WORDS,
+                        EDIT_SNIPPET_TRIGGER | EDIT_SNIPPET_TEXT | BTN_SNIPPET_ADD => {
+                            mode == DATA_SNIPPETS
+                        }
                         _ => true,
                     })
                     .collect();
@@ -4309,6 +4499,35 @@ mod tests {
                 win32::scale(10, dpi),
                 "edit/add/delete row keeps the standard gap"
             );
+
+            let snippet_trigger = placements
+                .iter()
+                .find(|control| control.id == EDIT_SNIPPET_TRIGGER)
+                .expect("snippet trigger placement");
+            let snippet_text = placements
+                .iter()
+                .find(|control| control.id == EDIT_SNIPPET_TEXT)
+                .expect("snippet text placement");
+            let snippet_add = placements
+                .iter()
+                .find(|control| control.id == BTN_SNIPPET_ADD)
+                .expect("add snippet placement");
+            assert!(snippet_trigger.width > 0);
+            assert!(snippet_text.width > 0);
+            assert_eq!(snippet_trigger.top, win32::scale(174, dpi));
+            assert_eq!(snippet_text.top, snippet_trigger.top);
+            assert_eq!(snippet_add.top, snippet_trigger.top);
+            assert_eq!(snippet_add.right(), grid.right);
+            assert!(snippet_trigger.right() + win32::scale(8, dpi) <= snippet_text.left);
+            assert!(snippet_text.right() + win32::scale(8, dpi) <= snippet_add.left);
+            assert!(snippet_add.bottom() + win32::scale(6, dpi) <= list.top);
+        }
+    }
+
+    #[test]
+    fn data_mode_keys_roundtrip_all_modes() {
+        for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
+            assert_eq!(data_mode_from_key(data_mode_key(mode)), mode);
         }
     }
 }

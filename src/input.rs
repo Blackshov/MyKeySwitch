@@ -35,6 +35,8 @@ use crate::hotkeys;
 use crate::keymap::{self, Lang};
 use crate::layouts;
 use crate::log;
+use crate::selection;
+use crate::snippets::{self, Snippet};
 use crate::win32;
 
 const INJECT_MAGIC: usize = 0x4B53_494E_4A45_4354;
@@ -269,6 +271,7 @@ pub fn configure(config: &Config) {
         exceptions: exception_words,
         custom_words,
         layout_rules,
+        snippets: config.snippets.clone(),
     };
 
     RUNTIME.with(|cell| {
@@ -451,7 +454,7 @@ fn flush_history() {
         if runtime.history_enabled
             && !matches!(
                 completed.kind,
-                CorrectionKind::Undo | CorrectionKind::Telegram
+                CorrectionKind::Undo | CorrectionKind::Telegram | CorrectionKind::Snippet
             )
         {
             history::record(
@@ -467,14 +470,20 @@ fn flush_history() {
             )
     });
     if notify {
+        let message = if completed.kind == CorrectionKind::Snippet {
+            format!(
+                "Сниппет раскрыт: «{}» ({} символов)",
+                completed.original,
+                completed.replacement.chars().count()
+            )
+        } else {
+            format!(
+                "Исправлено: «{}» → «{}»",
+                completed.original, completed.replacement
+            )
+        };
         RUNTIME.with(|cell| {
-            post_notice(
-                &mut cell.borrow_mut(),
-                format!(
-                    "Исправлено: «{}» → «{}»",
-                    completed.original, completed.replacement
-                ),
-            );
+            post_notice(&mut cell.borrow_mut(), message);
         });
     }
 }
@@ -685,7 +694,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         };
 
         if matches!(scan, 0x1C | 0x0F) || scan == 0x39 {
-            let outcome = runtime.engine.on_trigger(scan, shifted, caps, lang, now);
+            let outcome =
+                on_trigger_with_snippets(&mut runtime.engine, scan, shifted, caps, lang, now);
             return decision(outcome);
         }
 
@@ -704,7 +714,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             return (false, None);
         }
 
-        let outcome = runtime.engine.on_trigger(scan, shifted, caps, lang, now);
+        let outcome = on_trigger_with_snippets(&mut runtime.engine, scan, shifted, caps, lang, now);
         decision(outcome)
     });
 
@@ -724,6 +734,44 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
 fn decision(outcome: Outcome) -> (bool, Option<Injection>) {
     (outcome.suppress, outcome.injection)
+}
+
+fn on_trigger_with_snippets(
+    engine: &mut Engine,
+    scan: u8,
+    shifted: bool,
+    caps: bool,
+    lang: Lang,
+    now: Instant,
+) -> Outcome {
+    let local = snippets::local_now();
+    let mut render = |snippet: &Snippet| -> Option<String> {
+        let clipboard = if snippets::uses_clipboard(&snippet.replacement) {
+            match selection::read_clipboard_text() {
+                Some(text) => Some(text),
+                None => {
+                    log::info(&format!(
+                        "autocorrect: snippet '{}' skipped: clipboard unavailable",
+                        snippet.trigger
+                    ));
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
+        match snippets::render_checked(&snippet.replacement, &local, clipboard.as_deref()) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                log::info(&format!(
+                    "autocorrect: snippet '{}' skipped: {error}",
+                    snippet.trigger
+                ));
+                None
+            }
+        }
+    };
+    engine.on_trigger_rendered(scan, shifted, caps, lang, now, &mut render)
 }
 
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1199,17 +1247,19 @@ fn is_navigation_key(vk: u32) -> bool {
 }
 
 fn apply_injection(injection: &Injection) -> bool {
-    let target_hkl = match injection.target {
-        Lang::En => EN_HKL.load(Ordering::Relaxed) as HKL,
-        Lang::Ru => RU_HKL.load(Ordering::Relaxed) as HKL,
-    };
-    if !target_hkl.is_null() {
-        let current = layouts::current_hkl();
-        if current != target_hkl {
-            let switched = layouts::switch_to_sync(target_hkl);
-            if !switched {
-                log::error("autocorrect: layout switch failed");
-                return false;
+    if injection.kind != CorrectionKind::Snippet {
+        let target_hkl = match injection.target {
+            Lang::En => EN_HKL.load(Ordering::Relaxed) as HKL,
+            Lang::Ru => RU_HKL.load(Ordering::Relaxed) as HKL,
+        };
+        if !target_hkl.is_null() {
+            let current = layouts::current_hkl();
+            if current != target_hkl {
+                let switched = layouts::switch_to_sync(target_hkl);
+                if !switched {
+                    log::error("autocorrect: layout switch failed");
+                    return false;
+                }
             }
         }
     }
@@ -1284,6 +1334,11 @@ fn apply_injection(injection: &Injection) -> bool {
         CorrectionKind::Context => log::info(&format!(
             "autocorrect: context -> '{}' (backspaces {})",
             injection.text, injection.backspaces
+        )),
+        CorrectionKind::Snippet => log::info(&format!(
+            "autocorrect: snippet expanded (backspaces {}, {} chars)",
+            injection.backspaces,
+            injection.text.chars().count()
         )),
     }
     true

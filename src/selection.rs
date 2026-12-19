@@ -67,7 +67,7 @@ fn wait_modifiers_released() {
     }
 }
 
-fn read_clipboard_text() -> Option<String> {
+pub(crate) fn read_clipboard_text() -> Option<String> {
     for _ in 0..20 {
         unsafe {
             if OpenClipboard(std::ptr::null_mut()) != 0 {

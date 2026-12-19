@@ -15,6 +15,7 @@ mod log;
 mod processes;
 mod selection;
 mod settings;
+mod snippets;
 mod text;
 mod theme;
 mod tray;
