@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, DrawFocusRect, EndPaint, SetBkColor, SetTextColor, DT_CENTER, DT_END_ELLIPSIS,
@@ -28,9 +28,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
     SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
     WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT, WNDPROC,
-    WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT,
+    WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
@@ -1668,6 +1668,10 @@ fn add_process_from_explorer(app: &mut App) {
 }
 
 static PROCESS_LIST_OLD_PROC: AtomicIsize = AtomicIsize::new(0);
+/// Set when the second press of a double click lands on a process switch.
+/// The first click already toggled on its WM_LBUTTONUP, so the matching
+/// second WM_LBUTTONUP must not toggle the row back.
+static PROCESS_LIST_SKIP_LBUTTONUP: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn process_list_proc(
     hwnd: HWND,
@@ -1683,6 +1687,10 @@ unsafe extern "system" fn process_list_proc(
             GetClientRect(hwnd, &mut client);
             theme::fill(hdc, &client, theme::window_bg());
             return 1;
+        }
+        WM_LBUTTONDOWN => {
+            // A new press starts a new gesture; never carry a stale skip over.
+            PROCESS_LIST_SKIP_LBUTTONUP.store(false, Ordering::Relaxed);
         }
         WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
             let result = windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
@@ -1707,9 +1715,9 @@ unsafe extern "system" fn process_list_proc(
                     let toggle = process_toggle_rect(&row, app.dpi);
                     let x = ((lparam as u32) & 0xFFFF) as u16 as i16 as i32;
                     if x >= toggle.left {
-                        // A double click on the switch must not toggle it a
-                        // second time after the first WM_LBUTTONUP.
-                        if message == WM_LBUTTONUP {
+                        if message == WM_LBUTTONDBLCLK {
+                            PROCESS_LIST_SKIP_LBUTTONUP.store(true, Ordering::Relaxed);
+                        } else if !PROCESS_LIST_SKIP_LBUTTONUP.swap(false, Ordering::Relaxed) {
                             toggle_process_exception(app, index);
                         }
                         return 0;
