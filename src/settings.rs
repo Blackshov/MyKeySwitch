@@ -1712,9 +1712,8 @@ unsafe extern "system" fn process_list_proc(
                         index,
                         &mut row as *mut RECT as isize,
                     );
-                    let toggle = process_toggle_rect(&row, app.dpi);
                     let x = ((lparam as u32) & 0xFFFF) as u16 as i16 as i32;
-                    if x >= toggle.left {
+                    if process_toggle_hit(&row, app.dpi, x) {
                         if message == WM_LBUTTONDBLCLK {
                             PROCESS_LIST_SKIP_LBUTTONUP.store(true, Ordering::Relaxed);
                         } else if !PROCESS_LIST_SKIP_LBUTTONUP.swap(false, Ordering::Relaxed) {
@@ -2123,6 +2122,81 @@ fn add_custom_word(app: &mut App) {
     app.config.rules.custom_words.push(word.clone());
     set_control_text(hwnd, EDIT_DATA_WORD, "");
     app.persist_settings(&format!("Слово «{word}» добавлено."));
+}
+
+/// True when the snippet editor holds edits that would be lost by switching
+/// to another snippet or starting a new one. Stored snippets are compared by
+/// their validated form so CRLF line breaks and surrounding trigger spaces do
+/// not count as unsaved changes.
+fn snippet_fields_differ(
+    trigger: &str,
+    text: &str,
+    enabled: bool,
+    current: Option<&snippets::Snippet>,
+) -> bool {
+    match current {
+        Some(snippet) => match snippets::validate(trigger, text) {
+            Ok((trigger, replacement)) => {
+                trigger != snippet.trigger
+                    || replacement != snippets::normalize_newlines(&snippet.replacement)
+                    || enabled != snippet.enabled
+            }
+            Err(_) => true,
+        },
+        None => !trigger.trim().is_empty() || !text.is_empty() || !enabled,
+    }
+}
+
+fn snippet_draft_dirty(app: &App) -> bool {
+    if app.settings.is_null() {
+        return false;
+    }
+    let hwnd = app.settings;
+    let trigger = field_text(hwnd, EDIT_SNIPPET_TRIGGER);
+    let text = field_text(hwnd, EDIT_SNIPPET_TEXT);
+    let current = app
+        .editing_snippet
+        .and_then(|index| app.config.snippets.get(index));
+    snippet_fields_differ(&trigger, &text, app.snippet_enabled, current)
+}
+
+/// Returns true when it is safe to replace the snippet editor contents,
+/// asking the person first if there are unsaved edits.
+fn confirm_discard_snippet_draft(app: &App) -> bool {
+    if !snippet_draft_dirty(app) {
+        return true;
+    }
+    let text = win32::to_wide(
+        "В редакторе сниппета есть несохранённые изменения.\nПродолжить и потерять их?",
+    );
+    let caption = win32::to_wide("MyKeySwitch");
+    let answer = unsafe {
+        MessageBoxW(
+            app.settings,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION,
+        )
+    };
+    answer == IDYES
+}
+
+fn restore_snippet_selection(app: &App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let list = unsafe { GetDlgItem(app.settings, LIST_DATA) };
+    if list.is_null() {
+        return;
+    }
+    let selection = app
+        .editing_snippet
+        .filter(|index| *index < app.config.snippets.len())
+        .unwrap_or(usize::MAX);
+    list_send(list, LB_SETCURSEL, selection, 0);
+    unsafe {
+        win32::invalidate(list);
+    }
 }
 
 fn reset_snippet_editor(app: &mut App) {
@@ -3929,6 +4003,16 @@ fn draw_data_item(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
     true
 }
 
+fn process_row_card(row: &RECT, dpi: u32) -> RECT {
+    RECT {
+        left: row.left + 1,
+        top: row.top + win32::scale(2, dpi),
+        right: row.right - 1,
+        bottom: row.bottom - win32::scale(2, dpi),
+    }
+}
+
+/// `row` here is the card rect returned by [`process_row_card`].
 fn process_toggle_rect(row: &RECT, dpi: u32) -> RECT {
     let width = win32::scale(40, dpi);
     let height = win32::scale(20, dpi);
@@ -3942,6 +4026,14 @@ fn process_toggle_rect(row: &RECT, dpi: u32) -> RECT {
     }
 }
 
+/// Only the painted switch column toggles on a single click; the trailing
+/// gutter inside the row is not part of the switch hit area.
+fn process_toggle_hit(row: &RECT, dpi: u32, x: i32) -> bool {
+    let card = process_row_card(row, dpi);
+    let toggle = process_toggle_rect(&card, dpi);
+    x >= toggle.left && x < toggle.right
+}
+
 fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     if dis.CtlID != LIST_PROCESSES as u32 || dis.itemID == u32::MAX {
         return true;
@@ -3952,12 +4044,7 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     };
     let dpi = app.dpi;
     let row = dis.rcItem;
-    let card = RECT {
-        left: row.left + 1,
-        top: row.top + win32::scale(2, dpi),
-        right: row.right - 1,
-        bottom: row.bottom - win32::scale(2, dpi),
-    };
+    let card = process_row_card(&row, dpi);
 
     unsafe {
         theme::fill(dis.hDC, &row, theme::window_bg());
@@ -4321,7 +4408,13 @@ unsafe extern "system" fn settings_wndproc(
                 if code == LBN_SELCHANGE {
                     if app.settings_data_mode == DATA_SNIPPETS {
                         if let Some(index) = selected_data_index(app) {
-                            edit_snippet(app, index);
+                            if app.editing_snippet != Some(index) {
+                                if confirm_discard_snippet_draft(app) {
+                                    edit_snippet(app, index);
+                                } else {
+                                    restore_snippet_selection(app);
+                                }
+                            }
                         }
                     }
                     update_buttons(app);
@@ -4364,8 +4457,10 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_DATA_ADD => add_custom_word(app),
                     BTN_SNIPPET_ADD => save_snippet(app),
                     BTN_SNIPPET_NEW => {
-                        reset_snippet_editor(app);
-                        app.set_status("Новый сниппет: введите триггер и текст замены.", false);
+                        if confirm_discard_snippet_draft(app) {
+                            reset_snippet_editor(app);
+                            app.set_status("Новый сниппет: введите триггер и текст замены.", false);
+                        }
                     }
                     CHK_SNIPPET_ENABLED => toggle_snippet_enabled(app),
                     BTN_EXPORT_CONFIG => export_config(app),
@@ -4758,5 +4853,92 @@ mod tests {
         for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
             assert_eq!(data_mode_from_key(data_mode_key(mode)), mode);
         }
+    }
+
+    #[test]
+    fn process_toggle_hit_covers_switch_but_not_row_gutter() {
+        for dpi in TEST_DPIS {
+            let row = RECT {
+                left: 0,
+                top: 0,
+                right: win32::scale(712, dpi),
+                bottom: win32::scale(54, dpi),
+            };
+            let card = process_row_card(&row, dpi);
+            let toggle = process_toggle_rect(&card, dpi);
+            assert!(!process_toggle_hit(&row, dpi, toggle.left - 1));
+            assert!(process_toggle_hit(&row, dpi, toggle.left));
+            assert!(process_toggle_hit(&row, dpi, toggle.right - 1));
+            assert!(!process_toggle_hit(&row, dpi, toggle.right));
+            assert!(!process_toggle_hit(
+                &row,
+                dpi,
+                row.right - win32::scale(8, dpi)
+            ));
+            assert!(!process_toggle_hit(
+                &row,
+                dpi,
+                row.left + win32::scale(30, dpi)
+            ));
+        }
+    }
+
+    #[test]
+    fn snippet_dirty_detection_ignores_equivalent_saved_text() {
+        let stored = snippets::Snippet {
+            trigger: "trg".to_string(),
+            replacement: "line1\nline2".to_string(),
+            enabled: true,
+        };
+        let disabled = snippets::Snippet {
+            enabled: false,
+            ..stored.clone()
+        };
+        assert!(!snippet_fields_differ(
+            "  trg  ",
+            "line1\r\nline2",
+            true,
+            Some(&stored)
+        ));
+        assert!(!snippet_fields_differ(
+            "trg",
+            "line1\r\nline2",
+            false,
+            Some(&disabled)
+        ));
+        assert!(snippet_fields_differ(
+            "trg",
+            "line1\r\nline2",
+            true,
+            Some(&disabled)
+        ));
+        assert!(snippet_fields_differ(
+            "other",
+            "line1\r\nline2",
+            true,
+            Some(&stored)
+        ));
+        assert!(snippet_fields_differ(
+            "trg",
+            "line1\r\nchanged",
+            true,
+            Some(&stored)
+        ));
+        assert!(snippet_fields_differ("", "text", true, Some(&stored)));
+        assert!(snippet_fields_differ(
+            "bad trigger",
+            "text",
+            true,
+            Some(&stored)
+        ));
+    }
+
+    #[test]
+    fn snippet_dirty_detection_treats_new_form_as_clean_until_edited() {
+        assert!(!snippet_fields_differ("", "", true, None));
+        assert!(!snippet_fields_differ("   ", "", true, None));
+        assert!(snippet_fields_differ("abc", "", true, None));
+        assert!(snippet_fields_differ("", "text", true, None));
+        assert!(snippet_fields_differ("", "", false, None));
     }
 }
