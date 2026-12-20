@@ -129,6 +129,8 @@ const BTN_DATA_SNIPPETS: i32 = 176;
 const EDIT_SNIPPET_TRIGGER: i32 = 177;
 const EDIT_SNIPPET_TEXT: i32 = 178;
 const BTN_SNIPPET_ADD: i32 = 179;
+const CHK_SNIPPET_ENABLED: i32 = 180;
+const BTN_SNIPPET_NEW: i32 = 181;
 
 const BN_CLICKED: u32 = 0;
 const EN_CHANGE: u32 = 0x0300;
@@ -367,7 +369,7 @@ fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     ]
 }
 
-fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
+fn data_page_placements(grid: &ContentGrid, dpi: u32, mode: u8) -> Vec<Placement> {
     let s = |value: i32| win32::scale(value, dpi);
     let mode_width = (grid.width - grid.gap * 3) / 4;
     let mode_left = |index: i32| grid.x1 + (mode_width + grid.gap) * index;
@@ -383,15 +385,23 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     let search_left = grid.x1 + search_label_width + filter_gap;
     let search_width =
         (limit_edit_left - limit_label_width - filter_gap - filter_gap - search_left).max(s(120));
-    let trigger_label_width = s(58);
-    let text_label_width = s(44);
+    let snippet_label_width = s(58);
     let snippet_gap = s(8);
-    let snippet_trigger_left = grid.x1 + trigger_label_width + snippet_gap;
-    let snippet_trigger_width = s(132);
-    let snippet_text_left =
-        snippet_trigger_left + snippet_trigger_width + snippet_gap + text_label_width + s(4);
+    let snippet_field_left = grid.x1 + snippet_label_width + snippet_gap;
+    let snippet_trigger_width = s(156);
+    let snippet_enabled_left = snippet_field_left + snippet_trigger_width + s(12);
+    let snippet_enabled_width = s(142);
+    let snippet_new_width = s(96);
     let snippet_add_left = grid.right - add_width;
-    let snippet_text_width = (snippet_add_left - snippet_gap - snippet_text_left).max(s(140));
+    let snippet_new_left = snippet_add_left - snippet_gap - snippet_new_width;
+    let snippet_text_left = snippet_field_left;
+    let snippet_text_width = (grid.right - snippet_text_left).max(s(140));
+    let list_top = if mode == DATA_SNIPPETS {
+        s(308)
+    } else {
+        s(208)
+    };
+    let list_height = (s(446) - list_top).max(s(100));
     vec![
         Placement {
             id: BTN_DATA_HISTORY,
@@ -444,31 +454,45 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
         },
         Placement {
             id: EDIT_SNIPPET_TRIGGER,
-            left: snippet_trigger_left,
-            top: s(174),
+            left: snippet_field_left,
+            top: s(172),
             width: snippet_trigger_width,
             height: s(28),
         },
         Placement {
-            id: EDIT_SNIPPET_TEXT,
-            left: snippet_text_left,
-            top: s(174),
-            width: snippet_text_width,
+            id: CHK_SNIPPET_ENABLED,
+            left: snippet_enabled_left,
+            top: s(172),
+            width: snippet_enabled_width,
+            height: s(28),
+        },
+        Placement {
+            id: BTN_SNIPPET_NEW,
+            left: snippet_new_left,
+            top: s(172),
+            width: snippet_new_width,
             height: s(28),
         },
         Placement {
             id: BTN_SNIPPET_ADD,
             left: snippet_add_left,
-            top: s(174),
+            top: s(172),
             width: add_width,
             height: s(28),
         },
         Placement {
+            id: EDIT_SNIPPET_TEXT,
+            left: snippet_text_left,
+            top: s(206),
+            width: snippet_text_width,
+            height: s(68),
+        },
+        Placement {
             id: LIST_DATA,
             left: grid.x1 + 1,
-            top: s(208),
+            top: list_top,
             width: grid.width - 2,
-            height: s(238),
+            height: list_height,
         },
         Placement {
             id: BTN_DATA_ACTION,
@@ -764,6 +788,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (BTN_DATA_ACTION, "В исключения"),
         (BTN_DATA_ADD, "Добавить слово"),
         (BTN_SNIPPET_ADD, "Добавить сниппет"),
+        (BTN_SNIPPET_NEW, "Новый"),
         (BTN_EXPORT_CONFIG, "Экспорт config.json"),
         (BTN_IMPORT_CONFIG, "Импорт config.json"),
         (BTN_RESET_CONFIG, "Сбросить настройки"),
@@ -784,6 +809,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
     for (id, text) in [
         (CHK_UPDATES, "Проверять обновления"),
         (CHK_INSTALL_ON_EXIT, "Ставить при выходе"),
+        (CHK_SNIPPET_ENABLED, "Включён"),
     ] {
         create_button(
             hwnd,
@@ -813,7 +839,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
     create_edit(hwnd, hinstance, EDIT_DATA_SEARCH, single_line_edit())?;
     create_edit(hwnd, hinstance, EDIT_HISTORY_LIMIT, single_line_edit())?;
     create_edit(hwnd, hinstance, EDIT_SNIPPET_TRIGGER, single_line_edit())?;
-    create_edit(hwnd, hinstance, EDIT_SNIPPET_TEXT, single_line_edit())?;
+    create_edit(hwnd, hinstance, EDIT_SNIPPET_TEXT, multiline_edit())?;
     create_button(
         hwnd,
         hinstance,
@@ -823,10 +849,10 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         BS_OWNERDRAW as u32,
     )?;
 
-    apply_fonts(hwnd, app);
-    layout_controls(hwnd, app);
     app.settings_page = page_from_key(&app.config.interface.settings_tab);
     app.settings_data_mode = data_mode_from_key(&app.config.interface.data_mode);
+    apply_fonts(hwnd, app);
+    layout_controls(hwnd, app);
     refresh_page(app);
     Ok(())
 }
@@ -871,6 +897,16 @@ fn data_mode_key(mode: u8) -> &'static str {
 
 fn single_line_edit() -> u32 {
     WS_CHILD | WS_VISIBLE | WS_TABSTOP
+}
+
+fn multiline_edit() -> u32 {
+    WS_CHILD
+        | WS_VISIBLE
+        | WS_TABSTOP
+        | WS_VSCROLL
+        | ES_MULTILINE as u32
+        | ES_AUTOVSCROLL as u32
+        | ES_WANTRETURN as u32
 }
 
 fn apply_control_theme(control: HWND) {
@@ -1032,6 +1068,8 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_DATA_ACTION,
         BTN_DATA_ADD,
         BTN_SNIPPET_ADD,
+        BTN_SNIPPET_NEW,
+        CHK_SNIPPET_ENABLED,
         EDIT_DATA_WORD,
         EDIT_DATA_SEARCH,
         EDIT_HISTORY_LIMIT,
@@ -1228,7 +1266,7 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place_all(&more_page_placements(&grid, dpi));
 
     // Words and history page: mode buttons, owner-drawn list, action row.
-    place_all(&data_page_placements(&grid, dpi));
+    place_all(&data_page_placements(&grid, dpi, app.settings_data_mode));
     unsafe {
         let data_list = GetDlgItem(hwnd, LIST_DATA);
         if !data_list.is_null() {
@@ -1305,6 +1343,8 @@ fn page_entries() -> Vec<(i32, u8)> {
         (EDIT_SNIPPET_TRIGGER, PAGE_DATA),
         (EDIT_SNIPPET_TEXT, PAGE_DATA),
         (BTN_SNIPPET_ADD, PAGE_DATA),
+        (BTN_SNIPPET_NEW, PAGE_DATA),
+        (CHK_SNIPPET_ENABLED, PAGE_DATA),
         (BTN_BACKUPS, PAGE_MORE),
     ];
     entries.extend([
@@ -1399,7 +1439,7 @@ fn field_text(hwnd: HWND, id: i32) -> String {
     if control.is_null() {
         return String::new();
     }
-    let mut buffer = [0u16; 8192];
+    let mut buffer = [0u16; 16384];
     let length = unsafe { GetWindowTextW(control, buffer.as_mut_ptr(), buffer.len() as i32) };
     if length <= 0 {
         String::new()
@@ -1784,12 +1824,8 @@ fn data_items(app: &App) -> Vec<String> {
                     .replacement
                     .replace('\n', "\\n")
                     .replace('\t', "\\t");
-                let suffix = if snippet.enabled {
-                    ""
-                } else {
-                    " (выключен)"
-                };
-                format!("{}  →  {}{}", snippet.trigger, preview, suffix)
+                let prefix = if snippet.enabled { "" } else { "[выкл] " };
+                format!("{prefix}{}  →  {preview}", snippet.trigger)
             })
             .collect(),
         _ => app.config.rules.custom_words.clone(),
@@ -1821,6 +1857,13 @@ fn fill_data_controls(app: &mut App) {
     let show_words = mode == DATA_WORDS;
     let show_action = mode == DATA_HISTORY;
     let show_snippets = mode == DATA_SNIPPETS;
+    if show_snippets
+        && app
+            .editing_snippet
+            .is_some_and(|index| index >= app.config.snippets.len())
+    {
+        reset_snippet_editor(app);
+    }
     if field_text(hwnd, EDIT_DATA_SEARCH) != app.history_query {
         set_control_text(hwnd, EDIT_DATA_SEARCH, &app.history_query);
     }
@@ -1828,12 +1871,22 @@ fn fill_data_controls(app: &mut App) {
     if field_text(hwnd, EDIT_HISTORY_LIMIT) != limit_text {
         set_control_text(hwnd, EDIT_HISTORY_LIMIT, &limit_text);
     }
+    let snippet_add_label = if app.editing_snippet.is_some() {
+        "Сохранить"
+    } else {
+        "Добавить сниппет"
+    };
+    if field_text(hwnd, BTN_SNIPPET_ADD) != snippet_add_label {
+        set_control_text(hwnd, BTN_SNIPPET_ADD, snippet_add_label);
+    }
     for (id, visible) in [
         (EDIT_DATA_WORD, show_words),
         (BTN_DATA_ADD, show_words),
         (EDIT_SNIPPET_TRIGGER, show_snippets),
         (EDIT_SNIPPET_TEXT, show_snippets),
         (BTN_SNIPPET_ADD, show_snippets),
+        (BTN_SNIPPET_NEW, show_snippets),
+        (CHK_SNIPPET_ENABLED, show_snippets),
         (BTN_DATA_ACTION, show_action),
         (EDIT_DATA_SEARCH, show_action),
         (EDIT_HISTORY_LIMIT, show_action),
@@ -1851,9 +1904,19 @@ fn fill_data_controls(app: &mut App) {
         return;
     }
     list_send(list, LB_RESETCONTENT, 0, 0);
-    for item in data_items(app) {
-        let text = win32::to_wide(&item);
+    let items = data_items(app);
+    for item in &items {
+        let text = win32::to_wide(item);
         list_send(list, LB_ADDSTRING, 0, text.as_ptr() as isize);
+    }
+    if show_snippets {
+        if let Some(index) = app.editing_snippet {
+            if index < items.len() {
+                list_send(list, LB_SETCURSEL, index, 0);
+            } else {
+                reset_snippet_editor(app);
+            }
+        }
     }
 }
 
@@ -1892,6 +1955,9 @@ fn switch_data_mode(app: &mut App, mode: u8) {
     app.settings_data_mode = mode;
     app.config.interface.data_mode = data_mode_key(mode).to_string();
     app.ui_state_dirty = true;
+    if !app.settings.is_null() {
+        layout_controls(app.settings, app);
+    }
     refresh_data_view(app);
 }
 
@@ -1989,6 +2055,7 @@ fn delete_selected_data(app: &mut App) {
                 return;
             }
             let snippet = app.config.snippets.remove(index);
+            reset_snippet_editor(app);
             app.persist_settings(&format!("Сниппет «{}» удалён.", snippet.trigger));
         }
         _ => {}
@@ -2050,11 +2117,88 @@ fn add_custom_word(app: &mut App) {
     app.persist_settings(&format!("Слово «{word}» добавлено."));
 }
 
-fn add_snippet(app: &mut App) {
+fn reset_snippet_editor(app: &mut App) {
+    app.editing_snippet = None;
+    app.snippet_enabled = true;
     if app.settings.is_null() {
         return;
     }
     let hwnd = app.settings;
+    set_control_text(hwnd, EDIT_SNIPPET_TRIGGER, "");
+    set_control_text(hwnd, EDIT_SNIPPET_TEXT, "");
+    set_control_text(hwnd, BTN_SNIPPET_ADD, "Добавить сниппет");
+    let list = unsafe { GetDlgItem(hwnd, LIST_DATA) };
+    if !list.is_null() {
+        list_send(list, LB_SETCURSEL, usize::MAX, 0);
+    }
+    update_buttons(app);
+    unsafe {
+        win32::invalidate(hwnd);
+    }
+}
+
+/// Multiline EDIT controls only render CRLF as line breaks; config text uses LF.
+fn snippet_edit_text(template: &str) -> String {
+    snippets::normalize_newlines(template).replace('\n', "\r\n")
+}
+
+fn edit_snippet(app: &mut App, index: usize) {
+    if app.settings.is_null() {
+        return;
+    }
+    let Some(snippet) = app.config.snippets.get(index).cloned() else {
+        return;
+    };
+    let hwnd = app.settings;
+    app.editing_snippet = Some(index);
+    app.snippet_enabled = snippet.enabled;
+    set_control_text(hwnd, EDIT_SNIPPET_TRIGGER, &snippet.trigger);
+    set_control_text(
+        hwnd,
+        EDIT_SNIPPET_TEXT,
+        &snippet_edit_text(&snippet.replacement),
+    );
+    set_control_text(hwnd, BTN_SNIPPET_ADD, "Сохранить");
+    app.set_status(
+        format!(
+            "Редактирование сниппета «{}»: измените поля и нажмите «Сохранить».",
+            snippet.trigger
+        ),
+        false,
+    );
+    update_buttons(app);
+    unsafe {
+        win32::invalidate(hwnd);
+    }
+}
+
+fn toggle_snippet_enabled(app: &mut App) {
+    app.snippet_enabled = !app.snippet_enabled;
+    if !app.settings.is_null() {
+        let checkbox = unsafe { GetDlgItem(app.settings, CHK_SNIPPET_ENABLED) };
+        if !checkbox.is_null() {
+            unsafe {
+                win32::invalidate(checkbox);
+            }
+        }
+    }
+}
+
+fn save_snippet(app: &mut App) {
+    if app.settings.is_null() {
+        return;
+    }
+    let hwnd = app.settings;
+    if let Some(index) = app.editing_snippet {
+        if index >= app.config.snippets.len() {
+            reset_snippet_editor(app);
+            app.set_status(
+                "Выбранный сниппет больше не существует. Форма очищена.",
+                true,
+            );
+            return;
+        }
+    }
     let raw_trigger = field_text(hwnd, EDIT_SNIPPET_TRIGGER);
     let raw_text = field_text(hwnd, EDIT_SNIPPET_TEXT);
     let (trigger, replacement) = match snippets::validate(&raw_trigger, &raw_text) {
@@ -2064,21 +2208,25 @@ fn add_snippet(app: &mut App) {
             return;
         }
     };
-    if app
-        .config
-        .snippets
-        .iter()
-        .any(|snippet| snippet.trigger == trigger)
-    {
+    if snippets::trigger_in_use(&app.config.snippets, &trigger, app.editing_snippet) {
         app.set_status(format!("Сниппет с триггером «{trigger}» уже есть."), true);
         return;
     }
-    app.config
-        .snippets
-        .push(snippets::Snippet::new(&trigger, &replacement));
-    set_control_text(hwnd, EDIT_SNIPPET_TRIGGER, "");
-    set_control_text(hwnd, EDIT_SNIPPET_TEXT, "");
-    app.persist_settings(&format!("Сниппет «{trigger}» добавлен."));
+    let enabled = app.snippet_enabled;
+    let message = if let Some(index) = app.editing_snippet {
+        let snippet = &mut app.config.snippets[index];
+        snippet.trigger = trigger.clone();
+        snippet.replacement = replacement;
+        snippet.enabled = enabled;
+        format!("Сниппет «{trigger}» сохранён.")
+    } else {
+        let mut snippet = snippets::Snippet::new(&trigger, &replacement);
+        snippet.enabled = enabled;
+        app.config.snippets.push(snippet);
+        format!("Сниппет «{trigger}» добавлен.")
+    };
+    reset_snippet_editor(app);
+    app.persist_settings(&message);
 }
 
 fn split_list(text: &str) -> Vec<String> {
@@ -2442,6 +2590,7 @@ fn replace_config(app: &mut App, replacement: Config, action: &str) {
         return;
     }
     app.config = replacement;
+    reset_snippet_editor(app);
     app.reregister_hotkeys();
     app.apply_theme();
     app.sync_autocorrect();
@@ -2786,6 +2935,8 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, BTN_DATA_ACTION),
             GetDlgItem(hwnd, BTN_DATA_ADD),
             GetDlgItem(hwnd, BTN_SNIPPET_ADD),
+            GetDlgItem(hwnd, BTN_SNIPPET_NEW),
+            GetDlgItem(hwnd, CHK_SNIPPET_ENABLED),
             GetDlgItem(hwnd, EDIT_DATA_WORD),
             GetDlgItem(hwnd, EDIT_SNIPPET_TRIGGER),
             GetDlgItem(hwnd, EDIT_SNIPPET_TEXT),
@@ -2838,6 +2989,17 @@ fn update_buttons(app: &mut App) {
         if !snippet_add.is_null() {
             EnableWindow(
                 snippet_add,
+                if data_mode == DATA_SNIPPETS && !capture {
+                    1
+                } else {
+                    0
+                },
+            );
+        }
+        let snippet_new = GetDlgItem(hwnd, BTN_SNIPPET_NEW);
+        if !snippet_new.is_null() {
+            EnableWindow(
+                snippet_new,
                 if data_mode == DATA_SNIPPETS && !capture {
                     1
                 } else {
@@ -3331,7 +3493,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         );
         if app.settings_data_mode == DATA_HISTORY {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements = data_page_placements(&grid, dpi);
+            let placements = data_page_placements(&grid, dpi, app.settings_data_mode);
             let search = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_DATA_SEARCH);
@@ -3371,7 +3533,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         }
         if app.settings_data_mode == DATA_SNIPPETS {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements = data_page_placements(&grid, dpi);
+            let placements = data_page_placements(&grid, dpi, app.settings_data_mode);
             let trigger = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_SNIPPET_TRIGGER);
@@ -3381,7 +3543,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             if let (Some(trigger), Some(text)) = (trigger, text) {
                 let trigger_label = RECT {
                     left: m.margin,
-                    top: s(176),
+                    top: s(172),
                     right: trigger.left - s(4),
                     bottom: s(200),
                 };
@@ -3394,16 +3556,39 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
                     theme::text_muted(),
                 );
                 let text_label = RECT {
-                    left: trigger.left + trigger.width + s(2),
-                    top: s(176),
+                    left: m.margin,
+                    top: s(206),
                     right: text.left - s(4),
-                    bottom: s(200),
+                    bottom: s(230),
                 };
                 win32::draw_text(
                     hdc,
                     "Текст:",
                     text_label,
                     DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.small_font,
+                    theme::text_muted(),
+                );
+                let replacement = field_text(app.settings, EDIT_SNIPPET_TEXT);
+                let preview = if replacement.trim().is_empty() {
+                    "Предпросмотр: введите текст замены.".to_string()
+                } else {
+                    format!(
+                        "Предпросмотр: {}",
+                        snippets::preview(&replacement, &snippets::local_now())
+                    )
+                };
+                let preview_rect = RECT {
+                    left: m.margin,
+                    top: s(280),
+                    right,
+                    bottom: s(302),
+                };
+                win32::draw_text(
+                    hdc,
+                    &preview,
+                    preview_rect,
+                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
                     app.small_font,
                     theme::text_muted(),
                 );
@@ -3457,6 +3642,7 @@ fn is_checkbox(id: i32) -> bool {
             | CHK_HISTORY
             | CHK_UPDATES
             | CHK_INSTALL_ON_EXIT
+            | CHK_SNIPPET_ENABLED
     )
 }
 
@@ -3967,6 +4153,7 @@ fn checkbox_checked(app: &App, id: i32) -> bool {
         CHK_HISTORY => app.config.history.enabled,
         CHK_UPDATES => app.config.updates.enabled,
         CHK_INSTALL_ON_EXIT => app.config.updates.install_on_exit,
+        CHK_SNIPPET_ENABLED => app.snippet_enabled,
         _ => false,
     }
 }
@@ -4124,6 +4311,11 @@ unsafe extern "system" fn settings_wndproc(
                 }
             } else if id == LIST_DATA {
                 if code == LBN_SELCHANGE {
+                    if app.settings_data_mode == DATA_SNIPPETS {
+                        if let Some(index) = selected_data_index(app) {
+                            edit_snippet(app, index);
+                        }
+                    }
                     update_buttons(app);
                 }
             } else if id == LIST_PROCESSES {
@@ -4162,7 +4354,12 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_DATA_DELETE => delete_selected_data(app),
                     BTN_DATA_ACTION => add_history_to_exceptions(app),
                     BTN_DATA_ADD => add_custom_word(app),
-                    BTN_SNIPPET_ADD => add_snippet(app),
+                    BTN_SNIPPET_ADD => save_snippet(app),
+                    BTN_SNIPPET_NEW => {
+                        reset_snippet_editor(app);
+                        app.set_status("Новый сниппет: введите триггер и текст замены.", false);
+                    }
+                    CHK_SNIPPET_ENABLED => toggle_snippet_enabled(app),
                     BTN_EXPORT_CONFIG => export_config(app),
                     BTN_IMPORT_CONFIG => import_config(app),
                     BTN_RESET_CONFIG => reset_config(app),
@@ -4196,6 +4393,12 @@ unsafe extern "system" fn settings_wndproc(
                             ),
                             false,
                         );
+                    }
+                }
+            } else if code == EN_CHANGE && matches!(id, EDIT_SNIPPET_TRIGGER | EDIT_SNIPPET_TEXT) {
+                if !app.settings.is_null() {
+                    unsafe {
+                        win32::invalidate(app.settings);
                     }
                 }
             } else if code == EN_KILLFOCUS
@@ -4329,6 +4532,13 @@ mod tests {
         }
     }
 
+    fn find_placement<'a>(label: &str, placements: &'a [Placement], id: i32) -> &'a Placement {
+        placements
+            .iter()
+            .find(|control| control.id == id)
+            .unwrap_or_else(|| panic!("{label}: missing control {id}"))
+    }
+
     #[test]
     fn tab_bar_fits_five_equal_tabs_with_gaps_at_supported_dpis() {
         for dpi in TEST_DPIS {
@@ -4423,37 +4633,13 @@ mod tests {
     fn data_page_controls_do_not_overlap_in_every_mode() {
         for dpi in TEST_DPIS {
             let margin = win32::scale(24, dpi);
+            let s = |value: i32| win32::scale(value, dpi);
             let grid = content_grid(client_width(dpi), margin, dpi);
-            let placements = data_page_placements(&grid, dpi);
-            assert_eq!(placements.len(), 15);
-            assert_inside("data page", &placements, dpi);
-
-            let list = placements
-                .iter()
-                .find(|control| control.id == LIST_DATA)
-                .expect("data list placement");
-            assert_eq!(list.left, margin + 1);
-            assert_eq!(list.width, grid.width - 2);
-
-            let search = placements
-                .iter()
-                .find(|control| control.id == EDIT_DATA_SEARCH)
-                .expect("history search placement");
-            let limit = placements
-                .iter()
-                .find(|control| control.id == EDIT_HISTORY_LIMIT)
-                .expect("history limit placement");
-            let apply = placements
-                .iter()
-                .find(|control| control.id == BTN_HISTORY_LIMIT)
-                .expect("history apply placement");
-            assert!(search.width > 0);
-            assert!(search.left >= margin + win32::scale(46, dpi) + win32::scale(8, dpi));
-            assert!(limit.right() + win32::scale(8, dpi) <= apply.left);
-            assert_eq!(list.top, win32::scale(208, dpi));
-            assert!(search.bottom() + win32::scale(6, dpi) <= list.top);
-
             for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
+                let placements = data_page_placements(&grid, dpi, mode);
+                let label = format!("data page mode {mode} at {dpi} DPI");
+                assert_eq!(placements.len(), 17);
+                assert_inside(&label, &placements, dpi);
                 let visible: Vec<Placement> = placements
                     .iter()
                     .copied()
@@ -4461,67 +4647,102 @@ mod tests {
                         BTN_DATA_ACTION | EDIT_DATA_SEARCH | EDIT_HISTORY_LIMIT
                         | BTN_HISTORY_LIMIT => mode == DATA_HISTORY,
                         EDIT_DATA_WORD | BTN_DATA_ADD => mode == DATA_WORDS,
-                        EDIT_SNIPPET_TRIGGER | EDIT_SNIPPET_TEXT | BTN_SNIPPET_ADD => {
-                            mode == DATA_SNIPPETS
-                        }
+                        EDIT_SNIPPET_TRIGGER | EDIT_SNIPPET_TEXT | BTN_SNIPPET_ADD
+                        | BTN_SNIPPET_NEW | CHK_SNIPPET_ENABLED => mode == DATA_SNIPPETS,
                         _ => true,
                     })
                     .collect();
-                assert_no_overlap(&format!("data page mode {mode} at {dpi} DPI"), &visible);
+                assert_no_overlap(&label, &visible);
+
+                let list = find_placement(&label, &placements, LIST_DATA);
+                assert_eq!(list.left, margin + 1);
+                assert_eq!(list.width, grid.width - 2);
+                assert_eq!(list.top, s(if mode == DATA_SNIPPETS { 308 } else { 208 }));
+                assert_eq!(list.bottom(), s(446));
                 for control in &visible {
                     if matches!(
                         control.id,
                         BTN_DATA_ACTION | BTN_DATA_DELETE | EDIT_DATA_WORD | BTN_DATA_ADD
                     ) {
                         assert!(
-                            control.top >= list.bottom() + win32::scale(8, dpi),
+                            control.top >= list.bottom() + s(8),
                             "action row must be separated from the list"
                         );
                     }
                 }
+                if mode == DATA_HISTORY {
+                    let search = find_placement(&label, &placements, EDIT_DATA_SEARCH);
+                    let limit = find_placement(&label, &placements, EDIT_HISTORY_LIMIT);
+                    let apply = find_placement(&label, &placements, BTN_HISTORY_LIMIT);
+                    assert!(search.width > 0);
+                    assert!(search.left >= margin + s(46) + s(8));
+                    assert!(limit.right() + s(8) <= apply.left);
+                    assert!(search.bottom() + s(6) <= list.top);
+                }
+                if mode == DATA_SNIPPETS {
+                    let trigger = find_placement(&label, &placements, EDIT_SNIPPET_TRIGGER);
+                    let checkbox = find_placement(&label, &placements, CHK_SNIPPET_ENABLED);
+                    let new = find_placement(&label, &placements, BTN_SNIPPET_NEW);
+                    let add = find_placement(&label, &placements, BTN_SNIPPET_ADD);
+                    let text = find_placement(&label, &placements, EDIT_SNIPPET_TEXT);
+                    assert_eq!(trigger.top, s(172));
+                    assert_eq!(trigger.height, s(28));
+                    assert_eq!(checkbox.top, trigger.top);
+                    assert_eq!(checkbox.height, s(28));
+                    assert_eq!(new.top, trigger.top);
+                    assert_eq!(add.top, trigger.top);
+                    assert_eq!(add.right(), grid.right);
+                    assert!(trigger.right() + s(8) <= checkbox.left);
+                    assert!(checkbox.right() + s(8) <= new.left);
+                    assert!(new.right() + s(8) <= add.left);
+                    assert_eq!(text.left, trigger.left);
+                    assert_eq!(text.right(), grid.right);
+                    assert_eq!(text.top, s(206));
+                    assert_eq!(text.height, s(68));
+                    assert!(text.bottom() + s(6) <= s(280));
+                    assert!(s(302) + s(6) <= list.top);
+                    assert!(add.bottom() + s(6) <= list.top);
+                }
             }
 
-            let words_edit = placements
-                .iter()
-                .find(|control| control.id == EDIT_DATA_WORD)
-                .expect("word edit placement");
-            let words_add = placements
-                .iter()
-                .find(|control| control.id == BTN_DATA_ADD)
-                .expect("add word placement");
-            let history_delete = placements
-                .iter()
-                .find(|control| control.id == BTN_DATA_DELETE)
-                .expect("delete placement");
+            let words = data_page_placements(&grid, dpi, DATA_WORDS);
+            let words_edit = find_placement("words", &words, EDIT_DATA_WORD);
+            let words_add = find_placement("words", &words, BTN_DATA_ADD);
+            let history_delete = find_placement("words", &words, BTN_DATA_DELETE);
             assert!(words_edit.width > 0);
             assert_eq!(
                 history_delete.left - words_add.right(),
                 win32::scale(10, dpi),
                 "edit/add/delete row keeps the standard gap"
             );
-
-            let snippet_trigger = placements
-                .iter()
-                .find(|control| control.id == EDIT_SNIPPET_TRIGGER)
-                .expect("snippet trigger placement");
-            let snippet_text = placements
-                .iter()
-                .find(|control| control.id == EDIT_SNIPPET_TEXT)
-                .expect("snippet text placement");
-            let snippet_add = placements
-                .iter()
-                .find(|control| control.id == BTN_SNIPPET_ADD)
-                .expect("add snippet placement");
-            assert!(snippet_trigger.width > 0);
-            assert!(snippet_text.width > 0);
-            assert_eq!(snippet_trigger.top, win32::scale(174, dpi));
-            assert_eq!(snippet_text.top, snippet_trigger.top);
-            assert_eq!(snippet_add.top, snippet_trigger.top);
-            assert_eq!(snippet_add.right(), grid.right);
-            assert!(snippet_trigger.right() + win32::scale(8, dpi) <= snippet_text.left);
-            assert!(snippet_text.right() + win32::scale(8, dpi) <= snippet_add.left);
-            assert!(snippet_add.bottom() + win32::scale(6, dpi) <= list.top);
         }
+    }
+
+    #[test]
+    fn snippet_editor_controls_are_registered() {
+        assert!(is_checkbox(CHK_SNIPPET_ENABLED));
+        let entries = page_entries();
+        for id in [
+            EDIT_SNIPPET_TRIGGER,
+            EDIT_SNIPPET_TEXT,
+            BTN_SNIPPET_ADD,
+            BTN_SNIPPET_NEW,
+            CHK_SNIPPET_ENABLED,
+        ] {
+            assert!(
+                entries
+                    .iter()
+                    .any(|&(entry_id, page)| entry_id == id && page == PAGE_DATA),
+                "control {id} must be shown on the data page"
+            );
+        }
+    }
+
+    #[test]
+    fn snippet_editor_text_uses_crlf_line_breaks() {
+        assert_eq!(snippet_edit_text("a\nb\r\nc\rd"), "a\r\nb\r\nc\r\nd");
+        assert_eq!(snippet_edit_text("single line"), "single line");
+        assert_eq!(snippet_edit_text(""), "");
     }
 
     #[test]

@@ -82,6 +82,15 @@ pub fn validate(trigger: &str, replacement: &str) -> Result<(String, String), St
     Ok((trigger.to_string(), replacement))
 }
 
+/// Whether another snippet already uses this trigger. Editing a snippet can
+/// keep its own trigger; all other entries are checked case-sensitively.
+pub fn trigger_in_use(items: &[Snippet], trigger: &str, skip: Option<usize>) -> bool {
+    items
+        .iter()
+        .enumerate()
+        .any(|(index, item)| Some(index) != skip && item.trigger == trigger)
+}
+
 /// Keep only usable snippets (first entry wins for duplicate triggers).
 pub fn sanitize_list(items: &[Snippet]) -> Vec<Snippet> {
     let mut kept: Vec<Snippet> = Vec::new();
@@ -268,6 +277,22 @@ pub fn render_snippet(template: &str, now: &DateTime, clipboard: Option<&str>) -
         }
     }
     strip_controls(&output)
+}
+
+/// Single-line preview: placeholders are rendered with `now`, clipboard is
+/// replaced with a visible marker, and line breaks/tabs become symbols.
+pub fn preview(template: &str, now: &DateTime) -> String {
+    let normalized = normalize_newlines(template);
+    let rendered = render_snippet(&normalized, now, Some("[буфер обмена]"));
+    let mut output = String::with_capacity(rendered.len());
+    for ch in rendered.chars() {
+        match ch {
+            '\n' => output.push_str(" ↵ "),
+            '\t' => output.push_str(" ⇥ "),
+            _ => output.push(ch),
+        }
+    }
+    output
 }
 
 pub fn render_checked(
@@ -521,6 +546,29 @@ mod tests {
             render_snippet("{date:YY}", &DateTime { year: -1, ..now }, None),
             "99"
         );
+    }
+
+    #[test]
+    fn trigger_in_use_is_case_sensitive_and_skips_edited_entry() {
+        let items = vec![Snippet::new("ab", "one"), Snippet::new("AB", "two")];
+        assert!(trigger_in_use(&items, "ab", None));
+        assert!(trigger_in_use(&items, "ab", Some(1)));
+        assert!(!trigger_in_use(&items, "ab", Some(0)));
+        assert!(trigger_in_use(&items, "AB", Some(0)));
+        assert!(!trigger_in_use(&items, "AB", Some(1)));
+        assert!(!trigger_in_use(&items, "Ab", None));
+    }
+
+    #[test]
+    fn preview_renders_placeholders_and_visible_line_symbols() {
+        let now = sample_time();
+        assert_eq!(
+            preview("Hi {date}\n{clipboard}\t{{x}}", &now),
+            "Hi 07.04.2026 ↵ [буфер обмена] ⇥ {x}"
+        );
+        assert_eq!(preview("a\r\nb\rc\td", &now), "a ↵ b ↵ c ⇥ d");
+        assert_eq!(preview("{time} {datetime}", &now), "09:05 07.04.2026 09:05");
+        assert_eq!(preview("{unknown} {unclosed", &now), "{unknown} {unclosed");
     }
 
     #[test]
