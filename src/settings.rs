@@ -2319,6 +2319,10 @@ fn split_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn flush_text_edits(app: &mut App) {
+    apply_text_edits(app);
+}
+
 fn apply_text_edits(app: &mut App) {
     if app.settings.is_null() {
         return;
@@ -2328,28 +2332,27 @@ fn apply_text_edits(app: &mut App) {
     let mut pause = app.config.autocorrect.pause_ms;
     let mut undo = app.config.autocorrect.undo_timeout_ms;
     let mut words = app.config.exceptions.words.clone();
+    let mut errors: Vec<&'static str> = Vec::new();
 
     // Only read the fields that belong to the page currently on screen.
     // The other page's edits may not have been filled yet and would be empty.
     if page == PAGE_AUTOCORRECT {
         let pause_text = field_text(hwnd, EDIT_PAUSE);
+        match pause_text.trim().parse::<u32>() {
+            Ok(value) => pause = value.clamp(100, 5_000),
+            Err(_) => {
+                set_control_text(hwnd, EDIT_PAUSE, &pause.to_string());
+                errors.push("Пауза должна быть числом от 100 до 5000 мс.");
+            }
+        }
         let undo_text = field_text(hwnd, EDIT_UNDO);
-        pause = match pause_text.trim().parse::<u32>() {
-            Ok(value) => value.clamp(100, 5_000),
+        match undo_text.trim().parse::<u32>() {
+            Ok(value) => undo = value.clamp(1_000, 120_000),
             Err(_) => {
-                app.set_status("Пауза должна быть числом от 100 до 5000 мс.", true);
-                fill_autocorrect_controls(app);
-                return;
+                set_control_text(hwnd, EDIT_UNDO, &undo.to_string());
+                errors.push("Таймаут отмены должен быть от 1000 до 120000 мс.");
             }
-        };
-        undo = match undo_text.trim().parse::<u32>() {
-            Ok(value) => value.clamp(1_000, 120_000),
-            Err(_) => {
-                app.set_status("Таймаут отмены должен быть от 1000 до 120000 мс.", true);
-                fill_autocorrect_controls(app);
-                return;
-            }
-        };
+        }
         words = split_list(&field_text(hwnd, EDIT_EXCEPTION_WORDS));
     }
 
@@ -2357,13 +2360,19 @@ fn apply_text_edits(app: &mut App) {
         || app.config.autocorrect.undo_timeout_ms != undo
         || app.config.exceptions.words != words;
     if !changed {
+        if !errors.is_empty() {
+            app.set_status(errors.join(" "), true);
+        }
         return;
     }
 
     app.config.autocorrect.pause_ms = pause;
     app.config.autocorrect.undo_timeout_ms = undo;
     app.config.exceptions.words = words;
-    app.persist_settings("Настройки сохранены.");
+    let saved = app.persist_settings("Настройки сохранены.");
+    if saved && !errors.is_empty() {
+        app.set_status(errors.join(" "), true);
+    }
 }
 
 fn cycle_single_shift(app: &mut App) {

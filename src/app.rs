@@ -784,6 +784,7 @@ impl App {
             return;
         }
         self.cancel_capture();
+        settings::flush_text_edits(self);
         settings::persist_ui_state(self);
         unsafe {
             ShowWindow(self.settings, SW_HIDE_CMD);
@@ -1165,8 +1166,11 @@ impl App {
 
     pub unsafe fn cleanup(&mut self) {
         input::stop();
-        undo_button::hide();
+        undo_button::shutdown();
         hotkeys::cancel_capture();
+        if !self.settings.is_null() {
+            settings::flush_text_edits(self);
+        }
         self.capture_active = false;
         for id in self.hotkey_ids.keys() {
             UnregisterHotKey(self.hidden, *id);
