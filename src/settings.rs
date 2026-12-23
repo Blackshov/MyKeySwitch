@@ -2835,16 +2835,16 @@ pub fn on_show(app: &mut App) {
     app.report_hotkey_errors();
     refresh(app);
     unsafe {
-        let id = if app.settings_page == PAGE_EXCEPTIONS {
-            LIST_PROCESSES
-        } else if app.settings_page == PAGE_DATA {
-            LIST_DATA
-        } else {
-            LIST_ID
+        let id = match app.settings_page {
+            PAGE_EXCEPTIONS => LIST_PROCESSES,
+            PAGE_DATA => LIST_DATA,
+            PAGE_AUTOCORRECT => CHK_EARLY,
+            PAGE_MORE => BTN_THEME,
+            _ => LIST_ID,
         };
-        let list = GetDlgItem(app.settings, id);
-        if !list.is_null() {
-            SetFocus(list);
+        let control = GetDlgItem(app.settings, id);
+        if !control.is_null() {
+            SetFocus(control);
         }
     }
 }
