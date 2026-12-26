@@ -348,7 +348,7 @@ pub struct Interface {
     pub tray_indicator: TrayIndicator,
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
-    /// Stable UI page key: layouts, autocorrect, exceptions, data, interface.
+    /// Stable UI page key: layouts, autocorrect, exceptions, data, interface, guide.
     pub settings_tab: String,
     /// Stable data page key: history, rules, words, snippets.
     pub data_mode: String,

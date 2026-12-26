@@ -6,6 +6,7 @@ mod config;
 mod dictionary;
 mod engine;
 mod flags;
+mod guide;
 mod history;
 mod hotkeys;
 mod input;

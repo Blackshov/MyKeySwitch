@@ -4,8 +4,9 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DrawFocusRect, EndPaint, SetBkColor, SetTextColor, DT_CENTER, DT_END_ELLIPSIS,
-    DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, PAINTSTRUCT,
+    BeginPaint, DrawFocusRect, EndPaint, SetBkColor, SetTextColor, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER,
+    DT_WORDBREAK, HDC, PAINTSTRUCT,
 };
 use windows_sys::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
@@ -54,6 +55,18 @@ const PAGE_AUTOCORRECT: u8 = 1;
 const PAGE_EXCEPTIONS: u8 = 2;
 const PAGE_MORE: u8 = 3;
 const PAGE_DATA: u8 = 4;
+const PAGE_GUIDE: u8 = 5;
+
+const TAB_COUNT: usize = 6;
+const TAB_TOP: i32 = 12;
+const TAB_HEIGHT: i32 = 40;
+const TAB_GAP: i32 = 8;
+const TAB_SEPARATOR_TOP: i32 = 56;
+const GUIDE_CARD_TOP: i32 = 176;
+const GUIDE_CARD_HEIGHT: i32 = 150;
+const GUIDE_CARD_GAP: i32 = 10;
+const GUIDE_BULLET_TOP: i32 = 36;
+const GUIDE_BULLET_STEP: i32 = 34;
 
 const DATA_HISTORY: u8 = 0;
 const DATA_RULES: u8 = 1;
@@ -75,6 +88,7 @@ const TAB_AUTOCORRECT: i32 = 111;
 const TAB_MORE: i32 = 112;
 const TAB_EXCEPTIONS: i32 = 113;
 const TAB_DATA: i32 = 114;
+const TAB_GUIDE: i32 = 115;
 
 const CHK_EARLY: i32 = 120;
 const CHK_TYPOS: i32 = 121;
@@ -131,6 +145,43 @@ const EDIT_SNIPPET_TEXT: i32 = 178;
 const BTN_SNIPPET_ADD: i32 = 179;
 const CHK_SNIPPET_ENABLED: i32 = 180;
 const BTN_SNIPPET_NEW: i32 = 181;
+const BTN_OPEN_GUIDE: i32 = 182;
+const BTN_OPEN_GUIDE_FOLDER: i32 = 183;
+
+const GUIDE_CARDS: [(&str, [&str; 3]); 4] = [
+    (
+        "Быстрый старт",
+        [
+            "На вкладке «Раскладки» назначьте сочетания клавиш для каждой раскладки.",
+            "Автокоррекция уже включена; её настройки — на вкладке «Автокоррекция».",
+            "Крестик скрывает окно в трей; выход — меню значка в трее → «Выход».",
+        ],
+    ),
+    (
+        "Основные клавиши (по умолчанию)",
+        [
+            "Pause — исправить слово; Pause ×2 — запомнить правило.",
+            "Ctrl+Alt+Z — отменить исправление, Ctrl+Alt+P — пауза до перезапуска.",
+            "Оба Shift — вкл/выкл автокоррекции; двойной Shift — другая раскладка.",
+        ],
+    ),
+    (
+        "Где что искать",
+        [
+            "«Исключения» — программы, где автокоррекция не нужна.",
+            "«Слова и история» — история, правила, свои слова и сниппеты.",
+            "«Интерфейс» — тема, трей, обновления, резервные копии и журнал.",
+        ],
+    ),
+    (
+        "Если что-то не работает",
+        [
+            "Проверьте, что автокоррекция включена и не стоит на паузе.",
+            "Убедитесь, что программа не в «Исключениях» и это не поле пароля.",
+            "Подробные ответы и примеры — в полной инструкции USER_GUIDE.pdf.",
+        ],
+    ),
+];
 
 const BN_CLICKED: u32 = 0;
 const EN_CHANGE: u32 = 0x0300;
@@ -237,18 +288,20 @@ fn content_grid(client_width: i32, margin: i32, dpi: u32) -> ContentGrid {
     }
 }
 
-/// Five equal tabs with a fixed gap, sized from the inner content width.
-fn tab_placements(client_width: i32, margin: i32, dpi: u32) -> [Placement; 5] {
+/// Six equal tabs with a fixed gap, sized from the inner content width.
+/// The taller bar leaves room for the two-line guide tab label.
+fn tab_placements(client_width: i32, margin: i32, dpi: u32) -> [Placement; TAB_COUNT] {
     let s = |value: i32| win32::scale(value, dpi);
     let width = (client_width - margin * 2).max(s(200));
-    let gap = s(8);
-    let tab_width = ((width - gap * 4) / 5).max(s(96));
+    let gap = s(TAB_GAP);
+    let tab_width = ((width - gap * (TAB_COUNT as i32 - 1)) / TAB_COUNT as i32).max(s(96));
     let ids = [
         TAB_LAYOUTS,
         TAB_AUTOCORRECT,
         TAB_EXCEPTIONS,
         TAB_DATA,
         TAB_MORE,
+        TAB_GUIDE,
     ];
     let mut tabs = [Placement {
         id: 0,
@@ -256,17 +309,63 @@ fn tab_placements(client_width: i32, margin: i32, dpi: u32) -> [Placement; 5] {
         top: 0,
         width: 0,
         height: 0,
-    }; 5];
+    }; TAB_COUNT];
     for (index, id) in ids.into_iter().enumerate() {
         tabs[index] = Placement {
             id,
             left: margin + (tab_width + gap) * index as i32,
-            top: s(16),
+            top: s(TAB_TOP),
             width: tab_width,
-            height: s(32),
+            height: s(TAB_HEIGHT),
         };
     }
     tabs
+}
+
+fn guide_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
+    let s = |value: i32| win32::scale(value, dpi);
+    vec![
+        Placement {
+            id: BTN_OPEN_GUIDE,
+            left: grid.x1,
+            top: s(132),
+            width: grid.half_width,
+            height: s(32),
+        },
+        Placement {
+            id: BTN_OPEN_GUIDE_FOLDER,
+            left: grid.second_x,
+            top: s(132),
+            width: grid.half_width,
+            height: s(32),
+        },
+    ]
+}
+
+/// Four painted reference cards under the guide page buttons.
+fn guide_card_rects(grid: &ContentGrid, dpi: u32) -> [RECT; 4] {
+    let s = |value: i32| win32::scale(value, dpi);
+    let top = s(GUIDE_CARD_TOP);
+    let height = s(GUIDE_CARD_HEIGHT);
+    let row_step = height + s(GUIDE_CARD_GAP);
+    let mut cards = [RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    }; 4];
+    for (index, card) in cards.iter_mut().enumerate() {
+        let row = (index / 2) as i32;
+        let column = index % 2;
+        let left = if column == 0 { grid.x1 } else { grid.second_x };
+        *card = RECT {
+            left,
+            top: top + row * row_step,
+            right: left + grid.half_width,
+            bottom: top + row * row_step + height,
+        };
+    }
+    cards
 }
 
 fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
@@ -729,6 +828,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (TAB_EXCEPTIONS, "Исключения"),
         (TAB_DATA, "Слова и история"),
         (TAB_MORE, "Интерфейс"),
+        (TAB_GUIDE, "Инструкция по использованию"),
     ] {
         create_button(
             hwnd,
@@ -795,6 +895,8 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (BTN_OPEN_LOG, "Открыть журнал"),
         (BTN_COPY_DIAG, "Копировать диагностику"),
         (BTN_BACKUPS, "Резервные копии"),
+        (BTN_OPEN_GUIDE, "Открыть инструкцию (PDF)"),
+        (BTN_OPEN_GUIDE_FOLDER, "Открыть папку с инструкцией"),
     ] {
         create_button(
             hwnd,
@@ -863,6 +965,7 @@ fn page_from_key(key: &str) -> u8 {
         "exceptions" => PAGE_EXCEPTIONS,
         "data" => PAGE_DATA,
         "interface" => PAGE_MORE,
+        "guide" => PAGE_GUIDE,
         _ => PAGE_LAYOUTS,
     }
 }
@@ -873,6 +976,7 @@ fn page_key(page: u8) -> &'static str {
         PAGE_EXCEPTIONS => "exceptions",
         PAGE_DATA => "data",
         PAGE_MORE => "interface",
+        PAGE_GUIDE => "guide",
         _ => "layouts",
     }
 }
@@ -1028,6 +1132,7 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         TAB_EXCEPTIONS,
         TAB_DATA,
         TAB_MORE,
+        TAB_GUIDE,
         CHK_EARLY,
         CHK_TYPOS,
         CHK_DOUBLE_CAPS,
@@ -1082,6 +1187,8 @@ fn apply_fonts(hwnd: HWND, app: &App) {
         BTN_OPEN_LOG,
         BTN_COPY_DIAG,
         BTN_BACKUPS,
+        BTN_OPEN_GUIDE,
+        BTN_OPEN_GUIDE_FOLDER,
     ];
     unsafe {
         for id in ids {
@@ -1190,7 +1297,7 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
         m.checkbox_height,
     );
 
-    // Tab bar: five equal tabs with gaps, sized from the client width.
+    // Tab bar: six equal tabs with gaps, sized from the client width.
     place_all(&tab_placements(client.right, m.margin, dpi));
 
     // Autocorrection page: a three-column grid with a fixed gap, so buttons
@@ -1264,6 +1371,9 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     // Interface and updates page: the same gap grid as the autocorrection
     // page, so paired buttons never touch or overlap at any DPI.
     place_all(&more_page_placements(&grid, dpi));
+
+    // Guide page: two buttons above the painted reference cards.
+    place_all(&guide_page_placements(&grid, dpi));
 
     // Words and history page: mode buttons, owner-drawn list, action row.
     place_all(&data_page_placements(&grid, dpi, app.settings_data_mode));
@@ -1346,6 +1456,8 @@ fn page_entries() -> Vec<(i32, u8)> {
         (BTN_SNIPPET_NEW, PAGE_DATA),
         (CHK_SNIPPET_ENABLED, PAGE_DATA),
         (BTN_BACKUPS, PAGE_MORE),
+        (BTN_OPEN_GUIDE, PAGE_GUIDE),
+        (BTN_OPEN_GUIDE_FOLDER, PAGE_GUIDE),
     ];
     entries.extend([
         (TAB_LAYOUTS, u8::MAX),
@@ -1353,6 +1465,7 @@ fn page_entries() -> Vec<(i32, u8)> {
         (TAB_EXCEPTIONS, u8::MAX),
         (TAB_DATA, u8::MAX),
         (TAB_MORE, u8::MAX),
+        (TAB_GUIDE, u8::MAX),
     ]);
     entries
 }
@@ -2458,6 +2571,23 @@ fn clear_rules(app: &mut App) {
     app.persist_settings("Правила раскладки очищены.");
 }
 
+fn open_guide(app: &mut App) {
+    match crate::guide::open() {
+        Ok(()) => app.set_status("Инструкция USER_GUIDE.pdf открыта.", false),
+        Err(error) => app.set_status(format!("Не удалось открыть инструкцию: {error:#}"), true),
+    }
+}
+
+fn open_guide_folder(app: &mut App) {
+    match crate::guide::open_folder() {
+        Ok(()) => app.set_status("Открыта папка с инструкцией.", false),
+        Err(error) => app.set_status(
+            format!("Не удалось открыть папку с инструкцией: {error:#}"),
+            true,
+        ),
+    }
+}
+
 fn open_data_folder(app: &mut App) {
     let path = history::path()
         .parent()
@@ -2840,6 +2970,7 @@ pub fn on_show(app: &mut App) {
             PAGE_DATA => LIST_DATA,
             PAGE_AUTOCORRECT => CHK_EARLY,
             PAGE_MORE => BTN_THEME,
+            PAGE_GUIDE => BTN_OPEN_GUIDE,
             _ => LIST_ID,
         };
         let control = GetDlgItem(app.settings, id);
@@ -3037,6 +3168,8 @@ fn update_buttons(app: &mut App) {
             GetDlgItem(hwnd, BTN_OPEN_LOG),
             GetDlgItem(hwnd, BTN_COPY_DIAG),
             GetDlgItem(hwnd, BTN_BACKUPS),
+            GetDlgItem(hwnd, BTN_OPEN_GUIDE),
+            GetDlgItem(hwnd, BTN_OPEN_GUIDE_FOLDER),
             GetDlgItem(hwnd, EDIT_DATA_SEARCH),
             GetDlgItem(hwnd, EDIT_HISTORY_LIMIT),
             GetDlgItem(hwnd, BTN_HISTORY_LIMIT),
@@ -3193,9 +3326,9 @@ fn paint(app: &mut App, hwnd: HWND) {
         // Separator under the custom tab bar.
         let separator = RECT {
             left: m.margin,
-            top: s(52),
+            top: s(TAB_SEPARATOR_TOP),
             right: text_right,
-            bottom: s(53),
+            bottom: s(TAB_SEPARATOR_TOP + 1),
         };
         theme::fill(hdc, &separator, theme::border_soft());
 
@@ -3204,6 +3337,7 @@ fn paint(app: &mut App, hwnd: HWND) {
             PAGE_EXCEPTIONS => paint_exceptions(app, hdc, &m, text_right),
             PAGE_MORE => paint_more(app, hdc, &m, text_right),
             PAGE_DATA => paint_data(app, hdc, &m, text_right),
+            PAGE_GUIDE => paint_guide(app, hdc, &m, text_right),
             _ => paint_layouts(app, hdc, &m, &client),
         }
 
@@ -3532,6 +3666,90 @@ fn paint_more(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
     }
 }
 
+fn paint_guide(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
+    unsafe {
+        let dpi = app.dpi;
+        let s = |value: i32| win32::scale(value, dpi);
+        let grid = content_grid(right + m.margin, m.margin, dpi);
+        let mut header = RECT {
+            left: m.margin,
+            top: s(78),
+            right,
+            bottom: s(104),
+        };
+        win32::draw_text(
+            hdc,
+            "Инструкция по использованию",
+            header,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            app.heading_font,
+            theme::text(),
+        );
+        header.top = s(104);
+        header.bottom = s(126);
+        win32::draw_text(
+            hdc,
+            "Краткая справка; полная инструкция с иллюстрациями — в PDF.",
+            header,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            app.body_font,
+            theme::text_muted(),
+        );
+
+        let cards = guide_card_rects(&grid, dpi);
+        for (index, card) in cards.iter().enumerate() {
+            let (title, bullets) = &GUIDE_CARDS[index];
+            theme::round_rect(hdc, card, s(8), theme::surface(), theme::border_soft());
+            let title_rect = RECT {
+                left: card.left + s(12),
+                top: card.top + s(9),
+                right: card.right - s(12),
+                bottom: card.top + s(31),
+            };
+            win32::draw_text(
+                hdc,
+                title,
+                title_rect,
+                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+                app.bold_font,
+                theme::text(),
+            );
+            for (bullet_index, bullet) in bullets.iter().enumerate() {
+                let bullet_top =
+                    card.top + s(GUIDE_BULLET_TOP + bullet_index as i32 * GUIDE_BULLET_STEP);
+                let marker = RECT {
+                    left: card.left + s(12),
+                    top: bullet_top,
+                    right: card.left + s(22),
+                    bottom: bullet_top + s(20),
+                };
+                win32::draw_text(
+                    hdc,
+                    "•",
+                    marker,
+                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                    app.body_font,
+                    theme::accent_light(),
+                );
+                let text_rect = RECT {
+                    left: card.left + s(24),
+                    top: bullet_top,
+                    right: card.right - s(12),
+                    bottom: bullet_top + s(GUIDE_BULLET_STEP),
+                };
+                win32::draw_text(
+                    hdc,
+                    bullet,
+                    text_rect,
+                    DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX,
+                    app.body_font,
+                    theme::text_muted(),
+                );
+            }
+        }
+    }
+}
+
 fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
     unsafe {
         let dpi = app.dpi;
@@ -3712,7 +3930,7 @@ fn draw_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
 fn is_tab(id: i32) -> bool {
     matches!(
         id,
-        TAB_LAYOUTS | TAB_AUTOCORRECT | TAB_EXCEPTIONS | TAB_DATA | TAB_MORE
+        TAB_LAYOUTS | TAB_AUTOCORRECT | TAB_EXCEPTIONS | TAB_DATA | TAB_MORE | TAB_GUIDE
     )
 }
 
@@ -3744,10 +3962,21 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
         TAB_EXCEPTIONS => app.settings_page == PAGE_EXCEPTIONS,
         TAB_DATA => app.settings_page == PAGE_DATA,
         TAB_MORE => app.settings_page == PAGE_MORE,
+        TAB_GUIDE => app.settings_page == PAGE_GUIDE,
         _ => false,
     };
     let focused = dis.itemState & ODS_FOCUS != 0;
     let text = control_text(dis.hwndItem);
+    let font = if selected {
+        app.bold_font
+    } else {
+        app.body_font
+    };
+    let color = if selected {
+        theme::accent_light()
+    } else {
+        theme::text_muted()
+    };
     unsafe {
         theme::fill(
             dis.hDC,
@@ -3767,21 +3996,27 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
             };
             theme::fill(dis.hDC, &underline, theme::accent());
         }
+        // Labels wrap to two lines when needed (the guide tab on six-tab
+        // layouts); measure first so the wrapped block stays vertically centered.
+        let measured = dis.rcItem;
         win32::draw_text(
             dis.hDC,
             &text,
-            dis.rcItem,
-            DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-            if selected {
-                app.bold_font
-            } else {
-                app.body_font
-            },
-            if selected {
-                theme::accent_light()
-            } else {
-                theme::text_muted()
-            },
+            measured,
+            DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT,
+            font,
+            color,
+        );
+        let text_height = measured.bottom - measured.top;
+        let mut text_rect = dis.rcItem;
+        text_rect.top += ((text_rect.bottom - text_rect.top) - text_height).max(0) / 2;
+        win32::draw_text(
+            dis.hDC,
+            &text,
+            text_rect,
+            DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
+            font,
+            color,
         );
         if focused {
             let focus = RECT {
@@ -4437,6 +4672,7 @@ unsafe extern "system" fn settings_wndproc(
                     TAB_EXCEPTIONS => switch_page(app, PAGE_EXCEPTIONS),
                     TAB_DATA => switch_page(app, PAGE_DATA),
                     TAB_MORE => switch_page(app, PAGE_MORE),
+                    TAB_GUIDE => switch_page(app, PAGE_GUIDE),
                     BTN_ASSIGN => app.begin_capture(),
                     BTN_RESET => app.reset_selected_hotkey(),
                     BTN_REFRESH => app.reload_layouts(),
@@ -4478,6 +4714,8 @@ unsafe extern "system" fn settings_wndproc(
                     BTN_OPEN_LOG => open_log(app),
                     BTN_COPY_DIAG => copy_diagnostics(app),
                     BTN_BACKUPS => open_backups(app),
+                    BTN_OPEN_GUIDE => open_guide(app),
+                    BTN_OPEN_GUIDE_FOLDER => open_guide_folder(app),
                     BTN_HISTORY_LIMIT => apply_history_limit(app),
                     BTN_MANUAL_KEY => begin_action_capture(app, ActionKey::Manual),
                     BTN_UNDO_KEY => begin_action_capture(app, ActionKey::Undo),
@@ -4652,11 +4890,11 @@ mod tests {
     }
 
     #[test]
-    fn tab_bar_fits_five_equal_tabs_with_gaps_at_supported_dpis() {
+    fn tab_bar_fits_six_equal_tabs_with_gaps_at_supported_dpis() {
         for dpi in TEST_DPIS {
             let margin = win32::scale(24, dpi);
             let tabs = tab_placements(client_width(dpi), margin, dpi);
-            assert_eq!(tabs.len(), 5);
+            assert_eq!(tabs.len(), TAB_COUNT);
             assert_eq!(
                 tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
                 vec![
@@ -4664,24 +4902,33 @@ mod tests {
                     TAB_AUTOCORRECT,
                     TAB_EXCEPTIONS,
                     TAB_DATA,
-                    TAB_MORE
+                    TAB_MORE,
+                    TAB_GUIDE
                 ]
             );
             for pair in tabs.windows(2) {
                 assert_eq!(pair[0].width, pair[1].width, "tabs must be equal width");
                 assert_eq!(
                     pair[1].left - pair[0].right(),
-                    win32::scale(8, dpi),
+                    win32::scale(TAB_GAP, dpi),
                     "tabs must keep a fixed gap"
                 );
             }
             assert_eq!(tabs[0].left, margin);
-            assert_eq!(tabs[4].right(), client_width(dpi) - margin);
+            assert_eq!(tabs[5].right(), client_width(dpi) - margin);
             assert_inside("tab bar", &tabs, dpi);
             assert_no_overlap("tab bar", &tabs);
             for tab in tabs {
-                assert!(tab.top >= 0 && tab.bottom() <= win32::scale(78, dpi));
+                assert_eq!(tab.top, win32::scale(TAB_TOP, dpi));
+                assert_eq!(tab.height, win32::scale(TAB_HEIGHT, dpi));
+                assert!(tab.bottom() <= win32::scale(TAB_SEPARATOR_TOP, dpi));
+                assert!(tab.width >= win32::scale(90, dpi));
             }
+            assert!(
+                win32::scale(TAB_SEPARATOR_TOP, dpi) + win32::scale(12, dpi)
+                    <= win32::scale(78, dpi),
+                "separator must stay above page headings"
+            );
         }
     }
 
@@ -4695,7 +4942,115 @@ mod tests {
                 assert_eq!(pair[0].width, pair[1].width);
                 assert_eq!(pair[1].left - pair[0].right(), win32::scale(8, dpi));
             }
-            assert_eq!(tabs[4].right(), wider - margin);
+            assert_eq!(tabs[TAB_COUNT - 1].right(), wider - margin);
+        }
+    }
+
+    #[test]
+    fn page_keys_roundtrip_all_pages() {
+        for page in [
+            PAGE_LAYOUTS,
+            PAGE_AUTOCORRECT,
+            PAGE_EXCEPTIONS,
+            PAGE_MORE,
+            PAGE_DATA,
+            PAGE_GUIDE,
+        ] {
+            assert_eq!(page_from_key(page_key(page)), page);
+        }
+        assert_eq!(page_key(PAGE_GUIDE), "guide");
+    }
+
+    #[test]
+    fn guide_tab_controls_are_registered() {
+        assert!(is_tab(TAB_GUIDE));
+        let entries = page_entries();
+        assert!(entries.contains(&(TAB_GUIDE, u8::MAX)));
+        for id in [BTN_OPEN_GUIDE, BTN_OPEN_GUIDE_FOLDER] {
+            assert!(
+                entries.contains(&(id, PAGE_GUIDE)),
+                "control {id} must be shown on the guide page"
+            );
+        }
+    }
+
+    #[test]
+    fn guide_page_buttons_and_cards_fit_without_overlap() {
+        for dpi in TEST_DPIS {
+            let margin = win32::scale(24, dpi);
+            let grid = content_grid(client_width(dpi), margin, dpi);
+            let placements = guide_page_placements(&grid, dpi);
+            assert_eq!(placements.len(), 2);
+            assert_inside("guide page", &placements, dpi);
+            assert_no_overlap("guide page", &placements);
+            let open = find_placement("guide page", &placements, BTN_OPEN_GUIDE);
+            let folder = find_placement("guide page", &placements, BTN_OPEN_GUIDE_FOLDER);
+            assert_eq!(open.left, grid.x1);
+            assert_eq!(folder.left, grid.second_x);
+            assert_eq!(open.width, grid.half_width);
+            assert_eq!(folder.width, grid.half_width);
+            assert_eq!(folder.left - open.right(), grid.gap);
+
+            let cards = guide_card_rects(&grid, dpi);
+            let card_gap = win32::scale(GUIDE_CARD_GAP, dpi);
+            assert_eq!(cards[0].left, grid.x1);
+            assert_eq!(cards[1].left, grid.second_x);
+            assert_eq!(cards[0].right, open.left + open.width);
+            assert!((cards[1].right - grid.right).abs() <= 1);
+            assert_eq!(cards[0].top, win32::scale(GUIDE_CARD_TOP, dpi));
+            assert!(
+                open.top + open.height + win32::scale(8, dpi) <= cards[0].top,
+                "buttons must stay above the cards"
+            );
+            for (index, card) in cards.iter().enumerate() {
+                assert!(card.left >= margin && card.right <= grid.right);
+                assert_eq!(card.bottom - card.top, win32::scale(GUIDE_CARD_HEIGHT, dpi));
+                assert!(card.bottom <= win32::scale(500, dpi));
+                if index >= 2 {
+                    let above = &cards[index - 2];
+                    assert_eq!(card.left, above.left);
+                    assert_eq!(card.right, above.right);
+                    assert_eq!(card.top, above.bottom + card_gap);
+                }
+            }
+            assert!(
+                cards
+                    .iter()
+                    .all(|card| card.bottom + win32::scale(12, dpi) <= win32::scale(512, dpi)),
+                "cards must leave room for the status line"
+            );
+            let lines_needed = |text: &str, width: i32| -> usize {
+                let mut line = String::new();
+                let mut lines = 1;
+                for word in text.split_whitespace() {
+                    let candidate = if line.is_empty() {
+                        word.to_string()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    // Conservative estimate for Segoe UI 9.5pt: average glyph
+                    // advance is below 0.56 * em (13 px at 100% DPI).
+                    let max_chars = (width as f32 / (13.0 * 0.55)).floor() as usize;
+                    if !line.is_empty() && candidate.chars().count() > max_chars {
+                        lines += 1;
+                        line = word.to_string();
+                    } else {
+                        line = candidate;
+                    }
+                }
+                lines
+            };
+            let min_text_width = grid.half_width - win32::scale(36, dpi);
+            let max_lines = GUIDE_BULLET_STEP / 17;
+            for (title, bullets) in GUIDE_CARDS {
+                assert!(!title.trim().is_empty());
+                for bullet in bullets {
+                    assert!(
+                        lines_needed(bullet, min_text_width) <= max_lines as usize,
+                        "guide bullet must fit its card: {bullet}"
+                    );
+                }
+            }
         }
     }
 
