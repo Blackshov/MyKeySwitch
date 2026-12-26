@@ -69,5 +69,6 @@ jobs:
             dist\README.md `
             dist\LICENSE `
             dist\NOTICE.md `
+            dist\USER_GUIDE.pdf `
             --title "MyKeySwitch $env:GITHUB_REF_NAME" `
             --generate-notes

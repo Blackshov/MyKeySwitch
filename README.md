@@ -8,6 +8,9 @@
 Electron/Tauri/egui. Словари и контекстная модель работают локально. Установка и
 обновление — для текущего пользователя, без прав администратора.
 
+Подробная инструкция пользователя со скриншотами: [USER_GUIDE.md](USER_GUIDE.md)
+([USER_GUIDE.pdf](USER_GUIDE.pdf) — для печати и офлайн-чтения; входит в установщик).
+
 ## Возможности
 
 ### Раскладки
@@ -130,7 +133,7 @@ cargo build --release
 - `dist\MyKeySwitch-Setup.exe` — установщик для текущего пользователя;
 - `dist\MyKeySwitch-Setup.exe.sha256` — контрольная сумма для обновления;
 - `dist\MyKeySwitch.exe` — портативная копия;
-- `dist\README.md`, `dist\LICENSE` и `dist\NOTICE.md`.
+- `dist\README.md`, `dist\LICENSE`, `dist\NOTICE.md` и `dist\USER_GUIDE.pdf`.
 
 Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.4.1`.
 
@@ -382,7 +385,8 @@ git push -u origin main
 2. Создайте тег `v0.4.1` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
-   По желанию добавьте `dist\MyKeySwitch.exe`, `README.md`, `LICENSE` и `NOTICE.md`.
+   По желанию добавьте `dist\MyKeySwitch.exe`, `README.md`, `LICENSE`, `NOTICE.md` и
+   `USER_GUIDE.pdf`.
 4. Для форка проверьте, что в `src/config.rs` в `UPDATE_REPO` указан ваш репозиторий.
 
 Через GitHub CLI:
@@ -397,6 +401,7 @@ gh release create v0.4.1 `
   dist\README.md `
   dist\LICENSE `
   dist\NOTICE.md `
+  dist\USER_GUIDE.pdf `
   --title "MyKeySwitch 0.4.1" `
   --notes "Сниппеты, лицензионные уведомления и проверка импорта."
 ```

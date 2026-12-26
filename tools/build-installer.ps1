@@ -80,6 +80,7 @@ try {
     Copy-Item 'README.md' 'dist\README.md' -Force
     Copy-Item 'LICENSE' 'dist\LICENSE' -Force
     Copy-Item 'NOTICE.md' 'dist\NOTICE.md' -Force
+    Copy-Item 'USER_GUIDE.pdf' 'dist\USER_GUIDE.pdf' -Force
     Write-Host "Built $setup (version $Version, SHA-256 $hash)"
 }
 finally {

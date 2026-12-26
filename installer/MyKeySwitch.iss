@@ -47,6 +47,7 @@ Source: "..\target\release\mykeyswitch.exe"; DestDir: "{app}"; DestName: "MyKeyS
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\USER_GUIDE.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\dict\FrequencyWords-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\dict\NOTICE.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\flags\LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
