@@ -334,7 +334,17 @@ def print_pdf(browser: Path, html_path: Path, pdf_path: Path, profile_dir: Path)
         )
 
 
+def configure_output() -> None:
+    """Print Russian text safely when stdout/stderr are redirected on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main() -> None:
+    configure_output()
     parser = argparse.ArgumentParser(
         description="Собрать USER_GUIDE.pdf из USER_GUIDE.md и изображений."
     )
