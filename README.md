@@ -140,6 +140,23 @@ cargo build --release
 
 Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.4.2`.
 
+### Инструкция (PDF)
+
+`USER_GUIDE.pdf` собирается из `USER_GUIDE.md` скриптом `tools/build-guide.py`. Нужны
+Python 3.10+, пакет `markdown` и установленный Chrome или Edge (используется
+headless-печать в PDF):
+
+```powershell
+python -m pip install -r tools\requirements-guide.txt
+python tools\build-guide.py
+```
+
+Скрипт строит оглавление со ссылками, проверяет, что все изображения из
+`USER_GUIDE.md` существуют, и сохраняет `USER_GUIDE.pdf`. Путь к браузеру можно задать
+явно через `--browser`, выходной файл — через `--output`. Поскольку `USER_GUIDE.pdf`
+встраивается в `MyKeySwitch.exe`, после обновления инструкции пересоберите приложение
+(`cargo build --release`) или установщик (`.\tools\build-installer.ps1`).
+
 ## Использование
 
 1. Запустите `MyKeySwitch.exe`. Откроется окно настроек, в трее появится значок текущей
