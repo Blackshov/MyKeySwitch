@@ -441,7 +441,8 @@ gh release create v0.4.2 `
 ```
 
 CI workflow `.github/workflows/ci.yml` запускается на push в `main` и pull request:
-проверяет форматирование (`cargo fmt --check`), clippy и тесты на `windows-latest`.
+проверяет форматирование (`cargo fmt --check`), clippy, тесты и сборку
+`USER_GUIDE.pdf` скриптом `tools/build-guide.py` на `windows-latest`.
 Workflow релиза `.github/workflows/release.yml` запускается при push тега `v*`,
 сначала выполняет ту же проверку, затем проверяет совпадение тега с версией в
 `Cargo.toml`, собирает установщик и прикрепляет файлы к GitHub Release.

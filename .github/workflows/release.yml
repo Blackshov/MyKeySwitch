@@ -28,6 +28,19 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements-guide.txt
+
+      - name: Install guide dependencies
+        run: python -m pip install -r tools/requirements-guide.txt
+
+      - name: Build user guide PDF
+        run: python tools/build-guide.py --output "$env:RUNNER_TEMP\USER_GUIDE.pdf"
+
   release:
     needs: check
     runs-on: windows-latest
