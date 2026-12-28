@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub const MB_ICONERROR: u32 = 0x10;
 pub const SW_HIDE: i32 = 0;
 pub const SW_SHOW: i32 = 5;
+pub const SW_SHOWMAXIMIZED: i32 = 3;
 pub const SW_RESTORE: i32 = 9;
 
 pub const WM_TRAY_CALLBACK: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -193,7 +194,8 @@ pub fn clamp_window_origin(x: i32, y: i32, width: i32, height: i32, work: &RECT)
     (x.clamp(work.left, max_x), y.clamp(work.top, max_y))
 }
 
-pub unsafe fn fit_window_to_nearest_monitor(x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+/// Work area of the monitor nearest to the given window rectangle.
+pub unsafe fn work_area_for_window(x: i32, y: i32, width: i32, height: i32) -> RECT {
     let rect = RECT {
         left: x,
         top: y,
@@ -203,12 +205,37 @@ pub unsafe fn fit_window_to_nearest_monitor(x: i32, y: i32, width: i32, height: 
     let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
     let mut info: MONITORINFO = std::mem::zeroed();
     info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    let work = if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+    if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
         info.rcWork
     } else {
         work_area()
-    };
+    }
+}
+
+pub unsafe fn fit_window_to_nearest_monitor(x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+    let work = work_area_for_window(x, y, width, height);
     clamp_window_origin(x, y, width, height, &work)
+}
+
+/// Clamp a client size so the outer window fits the work area without going
+/// below the configured minimum. When the work area is too small even for the
+/// minimum, the minimum wins so the layout stays usable and the window only
+/// overflows the screen rather than clipping its controls.
+pub fn clamp_client_size_to_work_area(
+    client_width: i32,
+    client_height: i32,
+    min_client_width: i32,
+    min_client_height: i32,
+    frame_width: i32,
+    frame_height: i32,
+    work: &RECT,
+) -> (i32, i32) {
+    let max_client_width = (work.right - work.left - frame_width).max(min_client_width);
+    let max_client_height = (work.bottom - work.top - frame_height).max(min_client_height);
+    (
+        client_width.clamp(min_client_width, max_client_width),
+        client_height.clamp(min_client_height, max_client_height),
+    )
 }
 
 /// Convert a Unix timestamp in milliseconds to local time for backup labels.
@@ -320,6 +347,40 @@ mod tests {
             bottom: 420,
         };
         assert_eq!(clamp_window_origin(300, 250, 800, 650, &small), (10, 20));
+    }
+
+    #[test]
+    fn clamp_client_size_fits_work_area_but_keeps_minimum() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let frame = (16, 39);
+        assert_eq!(
+            clamp_client_size_to_work_area(900, 700, 760, 620, frame.0, frame.1, &work),
+            (900, 700)
+        );
+        assert_eq!(
+            clamp_client_size_to_work_area(4000, 3000, 760, 620, frame.0, frame.1, &work),
+            (1904, 1001)
+        );
+        assert_eq!(
+            clamp_client_size_to_work_area(300, 200, 760, 620, frame.0, frame.1, &work),
+            (760, 620)
+        );
+
+        let tiny = RECT {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 480,
+        };
+        assert_eq!(
+            clamp_client_size_to_work_area(900, 700, 760, 620, frame.0, frame.1, &tiny),
+            (760, 620)
+        );
     }
 
     #[test]

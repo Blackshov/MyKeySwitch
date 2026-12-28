@@ -20,18 +20,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetDlgItem,
-    GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsDialogMessageW, IsIconic,
-    MessageBoxW, MoveWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
-    GWLP_USERDATA, GWLP_WNDPROC, HMENU, IDYES, LBN_DBLCLK, LBN_SELCHANGE, LBS_HASSTRINGS,
-    LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCURSEL, LB_GETITEMRECT, LB_GETTEXT,
-    LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA,
-    LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
-    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND,
+    GetParent, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
+    IsDialogMessageW, IsIconic, IsZoomed, MessageBoxW, MoveWindow, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, GWLP_WNDPROC, HMENU, IDYES, LBN_DBLCLK,
+    LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCURSEL,
+    LB_GETITEMRECT, LB_GETTEXT, LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL,
+    LB_SETITEMDATA, LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO,
     WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT,
-    WNDPROC, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_SIZE, WNDPROC, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW,
+    WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
@@ -49,6 +51,10 @@ use crate::win32;
 const CLASS_NAME: &str = "MyKeySwitch.SettingsWindow";
 const CLIENT_WIDTH: i32 = 760;
 const CLIENT_HEIGHT: i32 = 620;
+const MIN_CLIENT_WIDTH: i32 = CLIENT_WIDTH;
+const MIN_CLIENT_HEIGHT: i32 = CLIENT_HEIGHT;
+const MAX_CLIENT_WIDTH: i32 = 7680;
+const MAX_CLIENT_HEIGHT: i32 = 4320;
 
 const PAGE_LAYOUTS: u8 = 0;
 const PAGE_AUTOCORRECT: u8 = 1;
@@ -191,6 +197,8 @@ struct LayoutMetrics {
     margin: i32,
     list_top: i32,
     list_height: i32,
+    process_list_top: i32,
+    process_list_height: i32,
     button_top: i32,
     button_height: i32,
     assign_width: i32,
@@ -200,29 +208,82 @@ struct LayoutMetrics {
     checkbox_top: i32,
     checkbox_height: i32,
     checkbox_width: i32,
+    exceptions_count_top: i32,
+    exceptions_status_top: i32,
     status_top: i32,
     footer_top: i32,
     hint_top: i32,
 }
 
-fn metrics(dpi: u32) -> LayoutMetrics {
+/// Layout metrics for the current client height. The bottom status block stays
+/// anchored to the bottom edge, while lists and their action rows use the
+/// additional height when the window is made taller. At the minimum height
+/// every value matches the original fixed 760x620 layout exactly.
+fn metrics(dpi: u32, client_height: i32) -> LayoutMetrics {
+    let s = |value: i32| win32::scale(value, dpi);
+    let height = client_height.max(s(MIN_CLIENT_HEIGHT));
+    let extra = height - s(MIN_CLIENT_HEIGHT);
     LayoutMetrics {
-        margin: win32::scale(24, dpi),
-        list_top: win32::scale(132, dpi),
-        list_height: win32::scale(194, dpi),
-        button_top: win32::scale(336, dpi),
-        button_height: win32::scale(30, dpi),
-        assign_width: win32::scale(210, dpi),
-        reset_width: win32::scale(110, dpi),
-        refresh_width: win32::scale(150, dpi),
-        gap: win32::scale(10, dpi),
-        checkbox_top: win32::scale(398, dpi),
-        checkbox_height: win32::scale(24, dpi),
-        checkbox_width: win32::scale(200, dpi),
-        status_top: win32::scale(512, dpi),
-        footer_top: win32::scale(550, dpi),
-        hint_top: win32::scale(574, dpi),
+        margin: s(24),
+        list_top: s(132),
+        list_height: s(194) + extra,
+        process_list_top: s(152),
+        process_list_height: s(356) + extra,
+        button_top: s(336) + extra,
+        button_height: s(30),
+        assign_width: s(210),
+        reset_width: s(110),
+        refresh_width: s(150),
+        gap: s(10),
+        checkbox_top: s(398) + extra,
+        checkbox_height: s(24),
+        checkbox_width: s(200),
+        exceptions_count_top: s(514) + extra,
+        exceptions_status_top: s(540) + extra,
+        status_top: s(512) + extra,
+        footer_top: s(550) + extra,
+        hint_top: s(574) + extra,
     }
+}
+
+fn settings_style() -> u32 {
+    WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME
+}
+
+fn settings_ex_style() -> u32 {
+    WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+}
+
+fn minimum_window_size(dpi: u32) -> (i32, i32) {
+    unsafe {
+        win32::adjust_window_size(
+            settings_style(),
+            settings_ex_style(),
+            dpi,
+            win32::scale(MIN_CLIENT_WIDTH, dpi),
+            win32::scale(MIN_CLIENT_HEIGHT, dpi),
+        )
+    }
+}
+
+fn saved_logical_client_size(width: Option<i32>, height: Option<i32>) -> (i32, i32) {
+    (
+        width
+            .unwrap_or(CLIENT_WIDTH)
+            .clamp(MIN_CLIENT_WIDTH, MAX_CLIENT_WIDTH),
+        height
+            .unwrap_or(CLIENT_HEIGHT)
+            .clamp(MIN_CLIENT_HEIGHT, MAX_CLIENT_HEIGHT),
+    )
+}
+
+fn px_to_logical(px: i32, dpi: u32) -> i32 {
+    let dpi = dpi.max(96) as i64;
+    ((px as i64 * 96 + dpi / 2) / dpi) as i32
+}
+
+fn window_frame_size(dpi: u32) -> (i32, i32) {
+    unsafe { win32::adjust_window_size(settings_style(), settings_ex_style(), dpi, 0, 0) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,8 +529,18 @@ fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     ]
 }
 
-fn data_page_placements(grid: &ContentGrid, dpi: u32, mode: u8) -> Vec<Placement> {
+fn data_page_placements(
+    grid: &ContentGrid,
+    dpi: u32,
+    mode: u8,
+    status_top: i32,
+) -> Vec<Placement> {
     let s = |value: i32| win32::scale(value, dpi);
+    // Keep the original fixed layout at the minimum height and shift only the
+    // action row and list bottom when the window grows taller.
+    let extra = status_top - s(512);
+    let list_bottom = s(446) + extra;
+    let action_top = list_bottom + s(8);
     let mode_width = (grid.width - grid.gap * 3) / 4;
     let mode_left = |index: i32| grid.x1 + (mode_width + grid.gap) * index;
     let add_width = s(140);
@@ -500,7 +571,7 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32, mode: u8) -> Vec<Placement
     } else {
         s(208)
     };
-    let list_height = (s(446) - list_top).max(s(100));
+    let list_height = (list_bottom - list_top).max(s(100));
     vec![
         Placement {
             id: BTN_DATA_HISTORY,
@@ -596,28 +667,28 @@ fn data_page_placements(grid: &ContentGrid, dpi: u32, mode: u8) -> Vec<Placement
         Placement {
             id: BTN_DATA_ACTION,
             left: grid.x1,
-            top: s(454),
+            top: action_top,
             width: grid.half_width,
             height: s(32),
         },
         Placement {
             id: BTN_DATA_DELETE,
             left: grid.second_x,
-            top: s(454),
+            top: action_top,
             width: grid.half_width,
             height: s(32),
         },
         Placement {
             id: EDIT_DATA_WORD,
             left: grid.x1,
-            top: s(454),
+            top: action_top,
             width: edit_width,
             height: s(32),
         },
         Placement {
             id: BTN_DATA_ADD,
             left: grid.x1 + edit_width + grid.gap,
-            top: s(454),
+            top: action_top,
             width: add_width,
             height: s(32),
         },
@@ -631,23 +702,56 @@ pub fn create(app: &mut App) -> anyhow::Result<HWND> {
 
     let dpi = win32::system_dpi();
     app.ensure_fonts(dpi);
-    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let ex_style = WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
-    let (width, height) = unsafe {
-        win32::adjust_window_size(
-            style,
-            ex_style,
-            dpi,
-            win32::scale(CLIENT_WIDTH, dpi),
-            win32::scale(CLIENT_HEIGHT, dpi),
-        )
+    let style = settings_style();
+    let ex_style = settings_ex_style();
+    let min_client_width = win32::scale(MIN_CLIENT_WIDTH, dpi);
+    let min_client_height = win32::scale(MIN_CLIENT_HEIGHT, dpi);
+    let (saved_width, saved_height) = saved_logical_client_size(
+        app.config.interface.window_width,
+        app.config.interface.window_height,
+    );
+    let mut client_width = win32::scale(saved_width, dpi).max(min_client_width);
+    let mut client_height = win32::scale(saved_height, dpi).max(min_client_height);
+    let (mut width, mut height) = unsafe {
+        win32::adjust_window_size(style, ex_style, dpi, client_width, client_height)
     };
-    let area = unsafe { win32::work_area() };
-    let default_x = area.left + ((area.right - area.left) - width) / 2;
-    let default_y = area.top + ((area.bottom - area.top) - height) / 2;
-    let (x, y) = match (app.config.interface.window_x, app.config.interface.window_y) {
-        (Some(x), Some(y)) => unsafe { win32::fit_window_to_nearest_monitor(x, y, width, height) },
-        _ => (default_x, default_y),
+    let frame_width = (width - client_width).max(0);
+    let frame_height = (height - client_height).max(0);
+    let saved_position = match (app.config.interface.window_x, app.config.interface.window_y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    let work = unsafe {
+        match saved_position {
+            Some((x, y)) => win32::work_area_for_window(x, y, width, height),
+            None => win32::work_area(),
+        }
+    };
+    let (fitted_width, fitted_height) = win32::clamp_client_size_to_work_area(
+        client_width,
+        client_height,
+        min_client_width,
+        min_client_height,
+        frame_width,
+        frame_height,
+        &work,
+    );
+    if fitted_width != client_width || fitted_height != client_height {
+        client_width = fitted_width;
+        client_height = fitted_height;
+        let adjusted = unsafe {
+            win32::adjust_window_size(style, ex_style, dpi, client_width, client_height)
+        };
+        width = adjusted.0;
+        height = adjusted.1;
+    }
+    let (x, y) = match saved_position {
+        Some((x, y)) => unsafe { win32::fit_window_to_nearest_monitor(x, y, width, height) },
+        None => {
+            let default_x = work.left + ((work.right - work.left) - width) / 2;
+            let default_y = work.top + ((work.bottom - work.top) - height) / 2;
+            win32::clamp_window_origin(default_x, default_y, width, height, &work)
+        }
     };
 
     let class_name = win32::to_wide(CLASS_NAME);
@@ -1215,13 +1319,12 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     unsafe {
         GetClientRect(hwnd, &mut client);
     }
-    if client.right < 100 {
-        client.right = win32::scale(CLIENT_WIDTH, app.dpi);
-    }
     let dpi = app.dpi;
-    let m = metrics(dpi);
+    let client_width = client.right.max(win32::scale(MIN_CLIENT_WIDTH, dpi));
+    let client_height = client.bottom.max(win32::scale(MIN_CLIENT_HEIGHT, dpi));
+    let m = metrics(dpi, client_height);
     let s = |value: i32| win32::scale(value, dpi);
-    let grid = content_grid(client.right, m.margin, dpi);
+    let grid = content_grid(client_width, m.margin, dpi);
     let width = grid.width;
     let right = grid.right;
     let place = |id: i32, x: i32, y: i32, w: i32, h: i32| unsafe {
@@ -1298,7 +1401,7 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     );
 
     // Tab bar: six equal tabs with gaps, sized from the client width.
-    place_all(&tab_placements(client.right, m.margin, dpi));
+    place_all(&tab_placements(client_width, m.margin, dpi));
 
     // Autocorrection page: a three-column grid with a fixed gap, so buttons
     // and checkboxes never touch or overlap at any DPI.
@@ -1342,7 +1445,14 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     unsafe {
         let process_list = GetDlgItem(hwnd, LIST_PROCESSES);
         if !process_list.is_null() {
-            MoveWindow(process_list, m.margin, s(152), width, s(356), 1);
+            MoveWindow(
+                process_list,
+                m.margin,
+                m.process_list_top,
+                width,
+                m.process_list_height,
+                1,
+            );
             windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
                 process_list,
                 LB_SETITEMHEIGHT,
@@ -1376,7 +1486,12 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place_all(&guide_page_placements(&grid, dpi));
 
     // Words and history page: mode buttons, owner-drawn list, action row.
-    place_all(&data_page_placements(&grid, dpi, app.settings_data_mode));
+    place_all(&data_page_placements(
+        &grid,
+        dpi,
+        app.settings_data_mode,
+        m.status_top,
+    ));
     unsafe {
         let data_list = GetDlgItem(hwnd, LIST_DATA);
         if !data_list.is_null() {
@@ -2980,16 +3095,28 @@ pub fn on_show(app: &mut App) {
     }
 }
 
-/// Capture the settings window position, active tab and data mode, then save
-/// only when something changed. Called when the window hides and on exit.
+/// Capture the settings window position, size, maximized state, active tab and
+/// data mode, then save only when something changed. Called when the window
+/// hides and on exit.
 pub fn persist_ui_state(app: &mut App) {
     if app.settings.is_null() {
         return;
     }
-    let minimized = unsafe { IsIconic(app.settings) } != 0;
+    let hwnd = app.settings;
+    let minimized = unsafe { IsIconic(hwnd) } != 0;
+    let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+    placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    let placement_ok = unsafe { GetWindowPlacement(hwnd, &mut placement) } != 0;
+    let maximized = if minimized {
+        placement_ok && (placement.flags & WPF_RESTORETOMAXIMIZED) != 0
+    } else {
+        unsafe { IsZoomed(hwnd) != 0 }
+    };
     if !minimized {
+        let dpi = unsafe { win32::dpi_for_window(hwnd) };
         let mut rect: RECT = unsafe { std::mem::zeroed() };
-        if unsafe { GetWindowRect(app.settings, &mut rect) } != 0
+        if !maximized
+            && unsafe { GetWindowRect(hwnd, &mut rect) } != 0
             && (app.config.interface.window_x != Some(rect.left)
                 || app.config.interface.window_y != Some(rect.top))
         {
@@ -2997,6 +3124,43 @@ pub fn persist_ui_state(app: &mut App) {
             app.config.interface.window_y = Some(rect.top);
             app.ui_state_dirty = true;
         }
+        let (outer_width, outer_height) = if maximized && placement_ok {
+            (
+                Some(placement.rcNormalPosition.right - placement.rcNormalPosition.left),
+                Some(placement.rcNormalPosition.bottom - placement.rcNormalPosition.top),
+            )
+        } else {
+            (None, None)
+        };
+        let mut client: RECT = unsafe { std::mem::zeroed() };
+        let client_size = if let (Some(width), Some(height)) = (outer_width, outer_height) {
+            let (frame_width, frame_height) = window_frame_size(dpi);
+            (
+                (width - frame_width).max(1),
+                (height - frame_height).max(1),
+            )
+        } else if !maximized && unsafe { GetClientRect(hwnd, &mut client) } != 0 {
+            (client.right, client.bottom)
+        } else {
+            (0, 0)
+        };
+        if client_size.0 > 0 && client_size.1 > 0 {
+            let width = px_to_logical(client_size.0, dpi)
+                .clamp(MIN_CLIENT_WIDTH, MAX_CLIENT_WIDTH);
+            let height = px_to_logical(client_size.1, dpi)
+                .clamp(MIN_CLIENT_HEIGHT, MAX_CLIENT_HEIGHT);
+            if app.config.interface.window_width != Some(width)
+                || app.config.interface.window_height != Some(height)
+            {
+                app.config.interface.window_width = Some(width);
+                app.config.interface.window_height = Some(height);
+                app.ui_state_dirty = true;
+            }
+        }
+    }
+    if app.config.interface.window_maximized != maximized {
+        app.config.interface.window_maximized = maximized;
+        app.ui_state_dirty = true;
     }
     let tab = page_key(app.settings_page).to_string();
     if app.config.interface.settings_tab != tab {
@@ -3018,7 +3182,7 @@ pub fn persist_ui_state(app: &mut App) {
         Err(error) => {
             crate::log::error(&format!("ui state save failed: {error:#}"));
             app.set_status(
-                format!("Не удалось сохранить положение окна: {error:#}"),
+                format!("Не удалось сохранить положение и размер окна: {error:#}"),
                 true,
             );
         }
@@ -3319,8 +3483,8 @@ fn paint(app: &mut App, hwnd: HWND) {
         theme::fill(hdc, &client, theme::window_bg());
 
         let dpi = app.dpi;
-        let m = metrics(dpi);
         let s = |value: i32| win32::scale(value, dpi);
+        let m = metrics(dpi, client.bottom.max(s(MIN_CLIENT_HEIGHT)));
         let text_right = client.right - m.margin;
 
         // Separator under the custom tab bar.
@@ -3349,7 +3513,7 @@ fn paint(app: &mut App, hwnd: HWND) {
             theme::text_muted()
         };
         let status_top = if app.settings_page == PAGE_EXCEPTIONS {
-            s(540)
+            m.exceptions_status_top
         } else {
             m.status_top
         };
@@ -3586,9 +3750,9 @@ fn paint_exceptions(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             .count();
         let count = RECT {
             left: m.margin,
-            top: s(514),
+            top: m.exceptions_count_top,
             right,
-            bottom: s(534),
+            bottom: m.exceptions_count_top + s(20),
         };
         win32::draw_text(
             hdc,
@@ -3802,7 +3966,8 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         );
         if app.settings_data_mode == DATA_HISTORY {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements = data_page_placements(&grid, dpi, app.settings_data_mode);
+            let placements =
+                data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
             let search = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_DATA_SEARCH);
@@ -3842,7 +4007,8 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         }
         if app.settings_data_mode == DATA_SNIPPETS {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements = data_page_placements(&grid, dpi, app.settings_data_mode);
+            let placements =
+                data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
             let trigger = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_SNIPPET_TRIGGER);
@@ -4618,6 +4784,14 @@ unsafe extern "system" fn settings_wndproc(
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    if message == WM_GETMINMAXINFO {
+        let info = &mut *(lparam as *mut MINMAXINFO);
+        let dpi = win32::dpi_for_window(hwnd);
+        let (width, height) = minimum_window_size(dpi);
+        info.ptMinTrackSize.x = width;
+        info.ptMinTrackSize.y = height;
+        return 0;
+    }
 
     let app_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
     if app_ptr.is_null() {
@@ -4628,6 +4802,13 @@ unsafe extern "system" fn settings_wndproc(
     match message {
         WM_PAINT => {
             paint(app, hwnd);
+            0
+        }
+        WM_SIZE => {
+            if wparam as u32 != SIZE_MINIMIZED {
+                layout_controls(hwnd, app);
+                win32::invalidate(hwnd);
+            }
             0
         }
         WM_ERASEBKGND => 1,
@@ -4842,9 +5023,7 @@ mod tests {
         win32::scale(CLIENT_HEIGHT, dpi)
     }
 
-    fn assert_inside(label: &str, placements: &[Placement], dpi: u32) {
-        let max_x = client_width(dpi);
-        let max_y = client_height(dpi);
+    fn assert_fits(label: &str, placements: &[Placement], max_x: i32, max_y: i32) {
         for control in placements {
             assert!(
                 control.left >= 0 && control.top >= 0,
@@ -4869,6 +5048,10 @@ mod tests {
         }
     }
 
+    fn assert_inside(label: &str, placements: &[Placement], dpi: u32) {
+        assert_fits(label, placements, client_width(dpi), client_height(dpi));
+    }
+
     fn assert_no_overlap(label: &str, placements: &[Placement]) {
         for (index, first) in placements.iter().enumerate() {
             for second in placements.iter().skip(index + 1) {
@@ -4887,6 +5070,166 @@ mod tests {
             .iter()
             .find(|control| control.id == id)
             .unwrap_or_else(|| panic!("{label}: missing control {id}"))
+    }
+
+    #[test]
+    fn saved_client_size_defaults_and_clamps_out_of_range_values() {
+        assert_eq!(saved_logical_client_size(None, None), (760, 620));
+        assert_eq!(
+            saved_logical_client_size(Some(940), Some(720)),
+            (940, 720)
+        );
+        assert_eq!(
+            saved_logical_client_size(Some(100), Some(100)),
+            (MIN_CLIENT_WIDTH, MIN_CLIENT_HEIGHT)
+        );
+        assert_eq!(
+            saved_logical_client_size(Some(50_000), Some(-5)),
+            (MAX_CLIENT_WIDTH, MIN_CLIENT_HEIGHT)
+        );
+    }
+
+    #[test]
+    fn logical_client_size_roundtrips_at_supported_dpis() {
+        for dpi in [96, 120, 144, 192] {
+            for logical in [MIN_CLIENT_WIDTH, 940, 1234] {
+                let pixels = win32::scale(logical, dpi);
+                assert_eq!(px_to_logical(pixels, dpi), logical);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_window_is_resizable_with_minimum_client_size() {
+        for dpi in TEST_DPIS {
+            assert_ne!(settings_style() & WS_THICKFRAME, 0);
+            assert_ne!(settings_style() & WS_MAXIMIZEBOX, 0);
+            let expected = unsafe {
+                win32::adjust_window_size(
+                    settings_style(),
+                    settings_ex_style(),
+                    dpi,
+                    win32::scale(MIN_CLIENT_WIDTH, dpi),
+                    win32::scale(MIN_CLIENT_HEIGHT, dpi),
+                )
+            };
+            assert_eq!(minimum_window_size(dpi), expected);
+            assert!(expected.0 > win32::scale(MIN_CLIENT_WIDTH, dpi));
+            assert!(expected.1 > win32::scale(MIN_CLIENT_HEIGHT, dpi));
+        }
+    }
+
+    #[test]
+    fn default_metrics_match_original_fixed_layout() {
+        for dpi in TEST_DPIS {
+            let s = |value: i32| win32::scale(value, dpi);
+            let m = metrics(dpi, client_height(dpi));
+            assert_eq!(m.list_top, s(132));
+            assert_eq!(m.list_height, s(194));
+            assert_eq!(m.button_top, s(336));
+            assert_eq!(m.checkbox_top, s(398));
+            assert_eq!(m.status_top, s(512));
+            assert_eq!(m.footer_top, s(550));
+            assert_eq!(m.hint_top, s(574));
+            assert_eq!(m.process_list_top, s(152));
+            assert_eq!(m.process_list_height, s(356));
+            assert_eq!(m.exceptions_count_top, s(514));
+            assert_eq!(m.exceptions_status_top, s(540));
+        }
+    }
+
+    #[test]
+    fn taller_window_expands_lists_and_keeps_bottom_anchored() {
+        for dpi in TEST_DPIS {
+            let s = |value: i32| win32::scale(value, dpi);
+            let margin = s(24);
+            let extra_height = s(160);
+            let extra_width = s(180);
+            let base_height = client_height(dpi);
+            let tall_height = base_height + extra_height;
+            let base = metrics(dpi, base_height);
+            let tall = metrics(dpi, tall_height);
+            assert_eq!(tall.status_top - base.status_top, extra_height);
+            assert_eq!(tall.footer_top - base.footer_top, extra_height);
+            assert_eq!(tall.hint_top - base.hint_top, extra_height);
+            assert_eq!(
+                tall.exceptions_status_top - base.exceptions_status_top,
+                extra_height
+            );
+            assert_eq!(
+                tall.exceptions_count_top - base.exceptions_count_top,
+                extra_height
+            );
+            assert_eq!(
+                tall.button_top - base.button_top,
+                extra_height,
+                "layouts actions move down with the status line"
+            );
+            assert_eq!(
+                tall.checkbox_top - base.checkbox_top,
+                extra_height,
+                "layouts checkboxes move down with the status line"
+            );
+            assert_eq!(tall.list_height - base.list_height, extra_height);
+            assert_eq!(
+                tall.process_list_height - base.process_list_height,
+                extra_height
+            );
+
+            let width = client_width(dpi) + extra_width;
+            let grid = content_grid(width, margin, dpi);
+            for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
+                let base_placements = data_page_placements(
+                    &content_grid(client_width(dpi), margin, dpi),
+                    dpi,
+                    mode,
+                    base.status_top,
+                );
+                let tall_placements = data_page_placements(&grid, dpi, mode, tall.status_top);
+                let base_list = find_placement("base data", &base_placements, LIST_DATA);
+                let tall_list = find_placement("tall data", &tall_placements, LIST_DATA);
+                assert_eq!(tall_list.left, base_list.left);
+                assert_eq!(tall_list.top, base_list.top);
+                assert_eq!(tall_list.width, base_list.width + extra_width);
+                assert_eq!(tall_list.height, base_list.height + extra_height);
+                assert_fits("tall data", &tall_placements, width, tall_height);
+                let visible: Vec<Placement> = tall_placements
+                    .iter()
+                    .copied()
+                    .filter(|control| match control.id {
+                        BTN_DATA_ACTION | EDIT_DATA_SEARCH | EDIT_HISTORY_LIMIT
+                        | BTN_HISTORY_LIMIT => mode == DATA_HISTORY,
+                        EDIT_DATA_WORD | BTN_DATA_ADD => mode == DATA_WORDS,
+                        EDIT_SNIPPET_TRIGGER | EDIT_SNIPPET_TEXT | BTN_SNIPPET_ADD
+                        | BTN_SNIPPET_NEW | CHK_SNIPPET_ENABLED => mode == DATA_SNIPPETS,
+                        _ => true,
+                    })
+                    .collect();
+                assert_no_overlap("tall data", &visible);
+                for control in &visible {
+                    if matches!(
+                        control.id,
+                        BTN_DATA_ACTION | BTN_DATA_DELETE | EDIT_DATA_WORD | BTN_DATA_ADD
+                    ) {
+                        assert!(
+                            control.top >= tall_list.bottom() + s(8),
+                            "action row must stay below the expanded list"
+                        );
+                        assert!(
+                            (tall.status_top - control.bottom() - s(26)).abs() <= 1,
+                            "action row stays anchored above the status line"
+                        );
+                    }
+                }
+            }
+
+            let guide_grid = content_grid(width, margin, dpi);
+            let cards = guide_card_rects(&guide_grid, dpi);
+            for card in cards {
+                assert!(card.left >= margin && card.right <= width - margin);
+                assert!(card.bottom + s(12) <= tall.status_top);
+            }
+        }
     }
 
     #[test]
@@ -5102,8 +5445,9 @@ mod tests {
             let margin = win32::scale(24, dpi);
             let s = |value: i32| win32::scale(value, dpi);
             let grid = content_grid(client_width(dpi), margin, dpi);
+            let status_top = metrics(dpi, client_height(dpi)).status_top;
             for mode in [DATA_HISTORY, DATA_RULES, DATA_WORDS, DATA_SNIPPETS] {
-                let placements = data_page_placements(&grid, dpi, mode);
+                let placements = data_page_placements(&grid, dpi, mode, status_top);
                 let label = format!("data page mode {mode} at {dpi} DPI");
                 assert_eq!(placements.len(), 17);
                 assert_inside(&label, &placements, dpi);
@@ -5172,7 +5516,7 @@ mod tests {
                 }
             }
 
-            let words = data_page_placements(&grid, dpi, DATA_WORDS);
+            let words = data_page_placements(&grid, dpi, DATA_WORDS, status_top);
             let words_edit = find_placement("words", &words, EDIT_DATA_WORD);
             let words_add = find_placement("words", &words, BTN_DATA_ADD);
             let history_delete = find_placement("words", &words, BTN_DATA_DELETE);

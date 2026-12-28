@@ -36,7 +36,10 @@ use crate::tray;
 use crate::undo_button;
 use crate::update;
 use crate::win32;
-use crate::win32::{SW_HIDE as SW_HIDE_CMD, SW_RESTORE as SW_RESTORE_CMD, SW_SHOW as SW_SHOW_CMD};
+use crate::win32::{
+    SW_HIDE as SW_HIDE_CMD, SW_RESTORE as SW_RESTORE_CMD, SW_SHOW as SW_SHOW_CMD,
+    SW_SHOWMAXIMIZED as SW_SHOWMAXIMIZED_CMD,
+};
 
 const HIDDEN_CLASS: &str = "MyKeySwitch.HiddenWindow";
 const TIMER_POLL: usize = 1;
@@ -695,9 +698,12 @@ impl App {
             return;
         }
         self.poll_layout(true);
+        let visible = unsafe { IsWindowVisible(self.settings) != 0 };
         unsafe {
             let command = if IsIconic(self.settings) != 0 {
                 SW_RESTORE_CMD
+            } else if !visible && self.config.interface.window_maximized {
+                SW_SHOWMAXIMIZED_CMD
             } else {
                 SW_SHOW_CMD
             };

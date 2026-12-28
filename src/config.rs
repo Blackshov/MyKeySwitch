@@ -348,6 +348,11 @@ pub struct Interface {
     pub tray_indicator: TrayIndicator,
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
+    /// Logical client size at 96 DPI; scaled to the current monitor DPI on restore.
+    pub window_width: Option<i32>,
+    pub window_height: Option<i32>,
+    /// Whether the settings window was maximized when its state was saved.
+    pub window_maximized: bool,
     /// Stable UI page key: layouts, autocorrect, exceptions, data, interface, guide.
     pub settings_tab: String,
     /// Stable data page key: history, rules, words, snippets.
@@ -361,6 +366,9 @@ impl Default for Interface {
             tray_indicator: TrayIndicator::Flags,
             window_x: None,
             window_y: None,
+            window_width: None,
+            window_height: None,
+            window_maximized: false,
             settings_tab: "layouts".to_string(),
             data_mode: "history".to_string(),
         }
@@ -810,6 +818,9 @@ mod tests {
         let mut config = Config::default();
         config.interface.window_x = Some(-1200);
         config.interface.window_y = Some(48);
+        config.interface.window_width = Some(940);
+        config.interface.window_height = Some(720);
+        config.interface.window_maximized = true;
         config.interface.settings_tab = "data".to_string();
         config.interface.data_mode = "rules".to_string();
         config.save_to_path(&path).expect("save");
@@ -817,6 +828,9 @@ mod tests {
         let loaded = Config::load_from_path(&path);
         assert_eq!(loaded.interface.window_x, Some(-1200));
         assert_eq!(loaded.interface.window_y, Some(48));
+        assert_eq!(loaded.interface.window_width, Some(940));
+        assert_eq!(loaded.interface.window_height, Some(720));
+        assert!(loaded.interface.window_maximized);
         assert_eq!(loaded.interface.settings_tab, "data");
         assert_eq!(loaded.interface.data_mode, "rules");
         let _ = fs::remove_dir_all(dir);
