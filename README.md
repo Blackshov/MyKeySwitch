@@ -139,7 +139,7 @@ cargo build --release
 - `dist\MyKeySwitch.exe` — портативная копия;
 - `dist\README.md`, `dist\LICENSE`, `dist\NOTICE.md` и `dist\USER_GUIDE.pdf`.
 
-Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.4.2`.
+Можно передать версию явно: `.\tools\build-installer.ps1 -Version 0.4.3`.
 
 ### Инструкция (PDF)
 
@@ -388,7 +388,7 @@ python tools\build-guide.py
 ## Обновления через GitHub
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте релиз с тегом версии, например `v0.4.2`.
+2. Создайте релиз с тегом версии, например `v0.4.3`.
 3. Прикрепите к релизу `MyKeySwitch-Setup.exe` и `MyKeySwitch-Setup.exe.sha256`.
 
 Репозиторий обновлений встроен в приложение: `Blackshov/MyKeySwitch`. Отдельная
@@ -414,7 +414,7 @@ MyKeySwitch обращается к GitHub Releases API без токена. П�
 ```powershell
 git init -b main
 git add .
-git commit -m "MyKeySwitch 0.4.2"
+git commit -m "MyKeySwitch 0.4.3"
 git remote add origin https://github.com/<owner>/MyKeySwitch.git
 git push -u origin main
 ```
@@ -422,7 +422,7 @@ git push -u origin main
 Релиз:
 
 1. Соберите установщик: `.\tools\build-installer.ps1`.
-2. Создайте тег `v0.4.2` и опубликуйте релиз на GitHub. Он не должен быть черновиком
+2. Создайте тег `v0.4.3` и опубликуйте релиз на GitHub. Он не должен быть черновиком
    или pre-release.
 3. Прикрепите `dist\MyKeySwitch-Setup.exe` и `dist\MyKeySwitch-Setup.exe.sha256`.
    По желанию добавьте `dist\MyKeySwitch.exe`, `README.md`, `LICENSE`, `NOTICE.md` и
@@ -434,7 +434,7 @@ git push -u origin main
 ```powershell
 winget install --id GitHub.cli
 gh auth login
-gh release create v0.4.2 `
+gh release create v0.4.3 `
   dist\MyKeySwitch-Setup.exe `
   dist\MyKeySwitch-Setup.exe.sha256 `
   dist\MyKeySwitch.exe `
@@ -442,8 +442,8 @@ gh release create v0.4.2 `
   dist\LICENSE `
   dist\NOTICE.md `
   dist\USER_GUIDE.pdf `
-  --title "MyKeySwitch 0.4.2" `
-  --notes "Вкладка «Инструкция по использованию», встроенный PDF и обновлённые скриншоты."
+  --title "MyKeySwitch 0.4.3" `
+  --notes "Изменяемый размер окна настроек, запоминание размера и развёрнутого состояния."
 ```
 
 CI workflow `.github/workflows/ci.yml` запускается на push в `main` и pull request:
@@ -454,8 +454,8 @@ Workflow релиза `.github/workflows/release.yml` запускается п�
 `Cargo.toml`, собирает установщик и прикрепляет файлы к GitHub Release.
 
 ```powershell
-git tag v0.4.2
-git push origin v0.4.2
+git tag v0.4.3
+git push origin v0.4.3
 ```
 
 ## Ограничения
