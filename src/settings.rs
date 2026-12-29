@@ -28,12 +28,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LB_GETITEMRECT, LB_GETTEXT, LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL,
     LB_SETITEMDATA, LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT,
-    WM_SIZE, WNDPROC, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW,
-    WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT, WM_SIZE,
+    WNDPROC, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
+    WS_EX_CONTROLPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
@@ -529,12 +529,7 @@ fn more_page_placements(grid: &ContentGrid, dpi: u32) -> Vec<Placement> {
     ]
 }
 
-fn data_page_placements(
-    grid: &ContentGrid,
-    dpi: u32,
-    mode: u8,
-    status_top: i32,
-) -> Vec<Placement> {
+fn data_page_placements(grid: &ContentGrid, dpi: u32, mode: u8, status_top: i32) -> Vec<Placement> {
     let s = |value: i32| win32::scale(value, dpi);
     // Keep the original fixed layout at the minimum height and shift only the
     // action row and list bottom when the window grows taller.
@@ -712,9 +707,8 @@ pub fn create(app: &mut App) -> anyhow::Result<HWND> {
     );
     let mut client_width = win32::scale(saved_width, dpi).max(min_client_width);
     let mut client_height = win32::scale(saved_height, dpi).max(min_client_height);
-    let (mut width, mut height) = unsafe {
-        win32::adjust_window_size(style, ex_style, dpi, client_width, client_height)
-    };
+    let (mut width, mut height) =
+        unsafe { win32::adjust_window_size(style, ex_style, dpi, client_width, client_height) };
     let frame_width = (width - client_width).max(0);
     let frame_height = (height - client_height).max(0);
     let saved_position = match (app.config.interface.window_x, app.config.interface.window_y) {
@@ -739,9 +733,8 @@ pub fn create(app: &mut App) -> anyhow::Result<HWND> {
     if fitted_width != client_width || fitted_height != client_height {
         client_width = fitted_width;
         client_height = fitted_height;
-        let adjusted = unsafe {
-            win32::adjust_window_size(style, ex_style, dpi, client_width, client_height)
-        };
+        let adjusted =
+            unsafe { win32::adjust_window_size(style, ex_style, dpi, client_width, client_height) };
         width = adjusted.0;
         height = adjusted.1;
     }
@@ -3135,20 +3128,16 @@ pub fn persist_ui_state(app: &mut App) {
         let mut client: RECT = unsafe { std::mem::zeroed() };
         let client_size = if let (Some(width), Some(height)) = (outer_width, outer_height) {
             let (frame_width, frame_height) = window_frame_size(dpi);
-            (
-                (width - frame_width).max(1),
-                (height - frame_height).max(1),
-            )
+            ((width - frame_width).max(1), (height - frame_height).max(1))
         } else if !maximized && unsafe { GetClientRect(hwnd, &mut client) } != 0 {
             (client.right, client.bottom)
         } else {
             (0, 0)
         };
         if client_size.0 > 0 && client_size.1 > 0 {
-            let width = px_to_logical(client_size.0, dpi)
-                .clamp(MIN_CLIENT_WIDTH, MAX_CLIENT_WIDTH);
-            let height = px_to_logical(client_size.1, dpi)
-                .clamp(MIN_CLIENT_HEIGHT, MAX_CLIENT_HEIGHT);
+            let width = px_to_logical(client_size.0, dpi).clamp(MIN_CLIENT_WIDTH, MAX_CLIENT_WIDTH);
+            let height =
+                px_to_logical(client_size.1, dpi).clamp(MIN_CLIENT_HEIGHT, MAX_CLIENT_HEIGHT);
             if app.config.interface.window_width != Some(width)
                 || app.config.interface.window_height != Some(height)
             {
@@ -3966,8 +3955,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         );
         if app.settings_data_mode == DATA_HISTORY {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements =
-                data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
+            let placements = data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
             let search = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_DATA_SEARCH);
@@ -4007,8 +3995,7 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         }
         if app.settings_data_mode == DATA_SNIPPETS {
             let grid = content_grid(right + m.margin, m.margin, dpi);
-            let placements =
-                data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
+            let placements = data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
             let trigger = placements
                 .iter()
                 .find(|placement| placement.id == EDIT_SNIPPET_TRIGGER);
@@ -5075,10 +5062,7 @@ mod tests {
     #[test]
     fn saved_client_size_defaults_and_clamps_out_of_range_values() {
         assert_eq!(saved_logical_client_size(None, None), (760, 620));
-        assert_eq!(
-            saved_logical_client_size(Some(940), Some(720)),
-            (940, 720)
-        );
+        assert_eq!(saved_logical_client_size(Some(940), Some(720)), (940, 720));
         assert_eq!(
             saved_logical_client_size(Some(100), Some(100)),
             (MIN_CLIENT_WIDTH, MIN_CLIENT_HEIGHT)
