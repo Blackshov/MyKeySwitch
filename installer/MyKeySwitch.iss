@@ -2,7 +2,7 @@
 ; AppId must match UNINSTALL_KEY in src\update.rs.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.3"
+  #define MyAppVersion "0.5.0"
 #endif
 
 [Setup]
