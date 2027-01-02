@@ -195,7 +195,7 @@ impl App {
             return;
         }
         unsafe {
-            let heading = win32::create_font(15.0, win32::semibold_weight(), dpi, "Segoe UI");
+            let heading = win32::create_font(16.0, win32::semibold_weight(), dpi, "Segoe UI");
             let body = win32::create_font(9.5, win32::normal_weight(), dpi, "Segoe UI");
             let bold = win32::create_font(9.5, win32::semibold_weight(), dpi, "Segoe UI");
             let small = win32::create_font(8.5, win32::normal_weight(), dpi, "Segoe UI");

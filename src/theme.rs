@@ -5,94 +5,150 @@ use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
-    DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    CreatePen, CreateSolidBrush, DeleteObject, Ellipse, FillRect, FrameRect, Polyline, RoundRect,
-    SelectObject, HBRUSH, HDC, HGDIOBJ, PS_SOLID,
+    CreatePen, CreateSolidBrush, DeleteObject, Ellipse, FillRect, GetStockObject, Polyline,
+    RoundRect, SelectObject, HBRUSH, HDC, HGDIOBJ, HOLLOW_BRUSH, PS_SOLID,
 };
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 use crate::config::ThemeMode;
 
+const DWMWCP_ROUND: u32 = 2;
+
 #[derive(Clone, Copy)]
 struct Palette {
     window_bg: u32,
     surface: u32,
+    surface_hover: u32,
+    surface_pressed: u32,
+    surface_alt: u32,
     border: u32,
     border_soft: u32,
+    border_strong: u32,
     text: u32,
     text_muted: u32,
     text_dim: u32,
     text_disabled: u32,
     accent: u32,
+    accent_hover: u32,
+    accent_pressed: u32,
     accent_light: u32,
-    accent_muted: u32,
+    accent_soft: u32,
+    accent_soft_border: u32,
     accent_text: u32,
     error: u32,
-    error_on_accent: u32,
+    error_soft: u32,
+    error_hover: u32,
+    error_pressed: u32,
+    error_border: u32,
     button_bg: u32,
+    button_hover: u32,
     button_pressed: u32,
     button_border: u32,
     check_bg: u32,
+    input_bg: u32,
     toggle_on: u32,
     toggle_thumb_on: u32,
+    toggle_off_bg: u32,
     toggle_border_off: u32,
     toggle_thumb_off: u32,
     row_line: u32,
+    selection_bg: u32,
+    selection_border: u32,
+    selection_text: u32,
+    chip_bg: u32,
+    chip_border: u32,
 }
 
 const DARK: Palette = Palette {
-    window_bg: rgb(22, 24, 28),
-    surface: rgb(29, 32, 38),
-    border: rgb(51, 57, 67),
-    border_soft: rgb(42, 47, 55),
-    text: rgb(233, 236, 240),
-    text_muted: rgb(154, 162, 173),
-    text_dim: rgb(126, 134, 145),
-    text_disabled: rgb(103, 111, 122),
+    window_bg: rgb(19, 22, 28),
+    surface: rgb(27, 31, 39),
+    surface_hover: rgb(36, 42, 53),
+    surface_pressed: rgb(29, 34, 43),
+    surface_alt: rgb(23, 27, 34),
+    border: rgb(50, 58, 73),
+    border_soft: rgb(39, 46, 57),
+    border_strong: rgb(71, 82, 101),
+    text: rgb(236, 240, 247),
+    text_muted: rgb(160, 171, 189),
+    text_dim: rgb(122, 134, 152),
+    text_disabled: rgb(92, 103, 120),
     accent: rgb(56, 110, 235),
-    accent_light: rgb(138, 181, 255),
-    accent_muted: rgb(215, 228, 255),
+    accent_hover: rgb(78, 130, 246),
+    accent_pressed: rgb(40, 90, 208),
+    accent_light: rgb(143, 184, 255),
+    accent_soft: rgb(27, 45, 77),
+    accent_soft_border: rgb(46, 78, 128),
     accent_text: rgb(255, 255, 255),
-    error: rgb(255, 123, 114),
-    error_on_accent: rgb(255, 219, 215),
-    button_bg: rgb(38, 42, 50),
-    button_pressed: rgb(30, 34, 41),
-    button_border: rgb(63, 70, 83),
-    check_bg: rgb(26, 29, 35),
-    toggle_on: rgb(96, 205, 255),
-    toggle_thumb_on: rgb(8, 11, 15),
-    toggle_border_off: rgb(165, 166, 168),
-    toggle_thumb_off: rgb(207, 208, 209),
-    row_line: rgb(39, 44, 51),
+    error: rgb(255, 138, 128),
+    error_soft: rgb(58, 34, 37),
+    error_hover: rgb(72, 40, 44),
+    error_pressed: rgb(52, 30, 33),
+    error_border: rgb(110, 58, 62),
+    button_bg: rgb(34, 40, 51),
+    button_hover: rgb(43, 51, 66),
+    button_pressed: rgb(27, 32, 42),
+    button_border: rgb(58, 68, 85),
+    check_bg: rgb(22, 26, 33),
+    input_bg: rgb(20, 24, 31),
+    toggle_on: rgb(56, 110, 235),
+    toggle_thumb_on: rgb(255, 255, 255),
+    toggle_off_bg: rgb(31, 37, 48),
+    toggle_border_off: rgb(67, 79, 98),
+    toggle_thumb_off: rgb(158, 170, 190),
+    row_line: rgb(39, 46, 57),
+    selection_bg: rgb(26, 46, 80),
+    selection_border: rgb(46, 84, 140),
+    selection_text: rgb(238, 244, 255),
+    chip_bg: rgb(38, 45, 57),
+    chip_border: rgb(62, 73, 91),
 };
 
 const LIGHT: Palette = Palette {
-    window_bg: rgb(246, 247, 249),
+    window_bg: rgb(244, 246, 250),
     surface: rgb(255, 255, 255),
-    border: rgb(205, 210, 218),
-    border_soft: rgb(226, 230, 236),
-    text: rgb(31, 35, 42),
-    text_muted: rgb(96, 106, 120),
-    text_dim: rgb(122, 132, 146),
-    text_disabled: rgb(162, 170, 181),
+    surface_hover: rgb(238, 242, 248),
+    surface_pressed: rgb(228, 233, 242),
+    surface_alt: rgb(237, 241, 247),
+    border: rgb(211, 218, 229),
+    border_soft: rgb(228, 233, 241),
+    border_strong: rgb(178, 189, 205),
+    text: rgb(24, 32, 46),
+    text_muted: rgb(84, 98, 120),
+    text_dim: rgb(119, 132, 152),
+    text_disabled: rgb(162, 172, 187),
     accent: rgb(37, 99, 235),
+    accent_hover: rgb(29, 84, 214),
+    accent_pressed: rgb(25, 72, 187),
     accent_light: rgb(29, 78, 216),
-    accent_muted: rgb(219, 234, 254),
+    accent_soft: rgb(228, 238, 253),
+    accent_soft_border: rgb(191, 213, 250),
     accent_text: rgb(255, 255, 255),
     error: rgb(190, 38, 38),
-    error_on_accent: rgb(255, 228, 226),
-    button_bg: rgb(255, 255, 255),
-    button_pressed: rgb(238, 241, 245),
-    button_border: rgb(197, 203, 212),
+    error_soft: rgb(253, 236, 236),
+    error_hover: rgb(252, 226, 226),
+    error_pressed: rgb(248, 212, 212),
+    error_border: rgb(240, 196, 196),
+    button_bg: rgb(247, 249, 252),
+    button_hover: rgb(237, 242, 249),
+    button_pressed: rgb(226, 233, 244),
+    button_border: rgb(203, 212, 225),
     check_bg: rgb(255, 255, 255),
-    toggle_on: rgb(0, 95, 184),
+    input_bg: rgb(248, 250, 252),
+    toggle_on: rgb(37, 99, 235),
     toggle_thumb_on: rgb(255, 255, 255),
-    toggle_border_off: rgb(102, 102, 102),
-    toggle_thumb_off: rgb(102, 102, 102),
-    row_line: rgb(236, 239, 243),
+    toggle_off_bg: rgb(226, 231, 240),
+    toggle_border_off: rgb(192, 202, 217),
+    toggle_thumb_off: rgb(255, 255, 255),
+    row_line: rgb(237, 240, 246),
+    selection_bg: rgb(231, 240, 254),
+    selection_border: rgb(194, 216, 250),
+    selection_text: rgb(20, 34, 62),
+    chip_bg: rgb(241, 244, 249),
+    chip_border: rgb(220, 227, 237),
 };
 
 pub const fn rgb(red: u8, green: u8, blue: u8) -> u32 {
@@ -139,11 +195,23 @@ pub fn window_bg() -> u32 {
 pub fn surface() -> u32 {
     palette().surface
 }
+pub fn surface_hover() -> u32 {
+    palette().surface_hover
+}
+pub fn surface_pressed() -> u32 {
+    palette().surface_pressed
+}
+pub fn surface_alt() -> u32 {
+    palette().surface_alt
+}
 pub fn border() -> u32 {
     palette().border
 }
 pub fn border_soft() -> u32 {
     palette().border_soft
+}
+pub fn border_strong() -> u32 {
+    palette().border_strong
 }
 pub fn text() -> u32 {
     palette().text
@@ -160,11 +228,20 @@ pub fn text_disabled() -> u32 {
 pub fn accent() -> u32 {
     palette().accent
 }
+pub fn accent_hover() -> u32 {
+    palette().accent_hover
+}
+pub fn accent_pressed() -> u32 {
+    palette().accent_pressed
+}
 pub fn accent_light() -> u32 {
     palette().accent_light
 }
-pub fn accent_muted() -> u32 {
-    palette().accent_muted
+pub fn accent_soft() -> u32 {
+    palette().accent_soft
+}
+pub fn accent_soft_border() -> u32 {
+    palette().accent_soft_border
 }
 pub fn accent_text() -> u32 {
     palette().accent_text
@@ -172,11 +249,23 @@ pub fn accent_text() -> u32 {
 pub fn error() -> u32 {
     palette().error
 }
-pub fn error_on_accent() -> u32 {
-    palette().error_on_accent
+pub fn error_soft() -> u32 {
+    palette().error_soft
+}
+pub fn error_hover() -> u32 {
+    palette().error_hover
+}
+pub fn error_pressed() -> u32 {
+    palette().error_pressed
+}
+pub fn error_border() -> u32 {
+    palette().error_border
 }
 pub fn button_bg() -> u32 {
     palette().button_bg
+}
+pub fn button_hover() -> u32 {
+    palette().button_hover
 }
 pub fn button_pressed() -> u32 {
     palette().button_pressed
@@ -187,11 +276,17 @@ pub fn button_border() -> u32 {
 pub fn check_bg() -> u32 {
     palette().check_bg
 }
+pub fn input_bg() -> u32 {
+    palette().input_bg
+}
 pub fn toggle_on() -> u32 {
     palette().toggle_on
 }
 pub fn toggle_thumb_on() -> u32 {
     palette().toggle_thumb_on
+}
+pub fn toggle_off_bg() -> u32 {
+    palette().toggle_off_bg
 }
 pub fn toggle_border_off() -> u32 {
     palette().toggle_border_off
@@ -201,6 +296,21 @@ pub fn toggle_thumb_off() -> u32 {
 }
 pub fn row_line() -> u32 {
     palette().row_line
+}
+pub fn selection_bg() -> u32 {
+    palette().selection_bg
+}
+pub fn selection_border() -> u32 {
+    palette().selection_border
+}
+pub fn selection_text() -> u32 {
+    palette().selection_text
+}
+pub fn chip_bg() -> u32 {
+    palette().chip_bg
+}
+pub fn chip_border() -> u32 {
+    palette().chip_border
 }
 
 fn system_uses_dark() -> bool {
@@ -221,7 +331,7 @@ pub fn surface_brush() -> HBRUSH {
 }
 
 pub fn input_brush() -> HBRUSH {
-    cached_brush(&INPUT_BRUSH, surface())
+    cached_brush(&INPUT_BRUSH, input_bg())
 }
 
 fn cached_brush(cell: &'static OnceLock<Mutex<(u32, usize)>>, color: u32) -> HBRUSH {
@@ -259,6 +369,15 @@ pub unsafe fn apply_window_theme(hwnd: HWND) {
         );
     }
 
+    // Windows 11 rounds the window corners; older systems ignore the attribute.
+    let corner: u32 = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        &corner as *const u32 as *const c_void,
+        std::mem::size_of::<u32>() as u32,
+    );
+
     let caption = window_bg();
     let _ = DwmSetWindowAttribute(
         hwnd,
@@ -292,14 +411,9 @@ pub unsafe fn fill(hdc: HDC, rect: &RECT, color: u32) {
     }
 }
 
-pub unsafe fn frame(hdc: HDC, rect: &RECT, color: u32) {
-    let brush = CreateSolidBrush(color);
-    if !brush.is_null() {
-        FrameRect(hdc, rect, brush);
-        DeleteObject(brush as HGDIOBJ);
-    }
-}
-
+/// Draws a rounded rectangle. `radius` is the diameter of the corner ellipse,
+/// so a visible corner radius of 6 px needs `radius = 12`; pass the full height
+/// of a control to get fully rounded pill ends.
 pub unsafe fn round_rect(hdc: HDC, rect: &RECT, radius: i32, fill_color: u32, border_color: u32) {
     let brush = CreateSolidBrush(fill_color);
     let pen = CreatePen(PS_SOLID, 1, border_color);
@@ -327,6 +441,28 @@ pub unsafe fn round_rect(hdc: HDC, rect: &RECT, radius: i32, fill_color: u32, bo
     SelectObject(hdc, old_brush);
     DeleteObject(pen as HGDIOBJ);
     DeleteObject(brush as HGDIOBJ);
+}
+
+/// Draws only the rounded border, leaving the interior untouched.
+pub unsafe fn round_outline(hdc: HDC, rect: &RECT, radius: i32, border_color: u32) {
+    let pen = CreatePen(PS_SOLID, 1, border_color);
+    if pen.is_null() {
+        return;
+    }
+    let old_brush = SelectObject(hdc, GetStockObject(HOLLOW_BRUSH) as HGDIOBJ);
+    let old_pen = SelectObject(hdc, pen as HGDIOBJ);
+    RoundRect(
+        hdc,
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+        radius,
+        radius,
+    );
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    DeleteObject(pen as HGDIOBJ);
 }
 
 pub unsafe fn ellipse(hdc: HDC, rect: &RECT, fill_color: u32, border_color: u32) {

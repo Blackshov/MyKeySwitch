@@ -1,39 +1,44 @@
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, DrawFocusRect, EndPaint, SetBkColor, SetTextColor, DT_CALCRECT, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER,
-    DT_WORDBREAK, HDC, PAINTSTRUCT,
+    BeginPaint, CreateRoundRectRgn, DeleteObject, EndPaint, GetWindowDC, ReleaseDC, SetBkColor,
+    SetTextColor, SetWindowRgn, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, HDC, HGDIOBJ, PAINTSTRUCT,
 };
 use windows_sys::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
     OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows_sys::Win32::UI::Controls::{
-    SetWindowTheme, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON, ODT_LISTBOX,
+    SetWindowTheme, DRAWITEMSTRUCT, EM_SETMARGINS, EM_SETRECTNP, ODS_DISABLED, ODS_FOCUS,
+    ODS_SELECTED, ODT_BUTTON, ODT_LISTBOX, WM_MOUSELEAVE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, VK_RETURN, VK_SPACE,
+    EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_RETURN, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetDlgItem,
-    GetParent, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
-    IsDialogMessageW, IsIconic, IsZoomed, MessageBoxW, MoveWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, GWLP_WNDPROC, HMENU, IDYES, LBN_DBLCLK,
-    LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCURSEL,
-    LB_GETITEMRECT, LB_GETTEXT, LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL,
-    LB_SETITEMDATA, LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCCREATE, WM_PAINT, WM_SETFONT, WM_SIZE,
-    WNDPROC, WPF_RESTORETOMAXIMIZED, WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
-    WS_EX_CONTROLPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
-    WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DrawIconEx, GetClientRect, GetDlgCtrlID,
+    GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW,
+    IsDialogMessageW, IsIconic, IsZoomed, MessageBoxW, MoveWindow, SendMessageW, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, BS_OWNERDRAW, CREATESTRUCTW, DI_NORMAL,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA,
+    GWLP_WNDPROC, GWL_STYLE, HMENU, IDYES, LBN_DBLCLK, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOTIFY,
+    LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_GETCOUNT, LB_GETCURSEL, LB_GETITEMRECT, LB_GETTEXT,
+    LB_GETTEXTLEN, LB_ITEMFROMPOINT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMDATA,
+    LB_SETITEMHEIGHT, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
+    WM_NCPAINT, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WNDPROC, WPF_RESTORETOMAXIMIZED,
+    WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_EX_CONTROLPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::app::{ActionKey, App};
@@ -192,6 +197,15 @@ const GUIDE_CARDS: [(&str, [&str; 3]); 4] = [
 const BN_CLICKED: u32 = 0;
 const EN_CHANGE: u32 = 0x0300;
 const EN_KILLFOCUS: u32 = 0x0200;
+
+/// Control currently under the mouse for owner-drawn buttons, tabs and checkboxes.
+static HOVER_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Window that currently has a pending `TrackMouseEvent(TME_LEAVE)` request.
+static TRACKED_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAYOUTS_HOVER: AtomicI32 = AtomicI32::new(-1);
+static DATA_HOVER: AtomicI32 = AtomicI32::new(-1);
+static PROCESS_HOVER: AtomicI32 = AtomicI32::new(-1);
+static OLD_PROCS: OnceLock<Mutex<HashMap<isize, isize>>> = OnceLock::new();
 
 struct LayoutMetrics {
     margin: i32,
@@ -816,6 +830,9 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
     }
 
     apply_control_theme(list);
+    unsafe {
+        subclass_control(list, list_hover_proc);
+    }
 
     let data_list = unsafe {
         CreateWindowExW(
@@ -840,6 +857,9 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         ));
     }
     apply_control_theme(data_list);
+    unsafe {
+        subclass_control(data_list, list_hover_proc);
+    }
 
     let process_style = WS_CHILD
         | WS_VISIBLE
@@ -870,12 +890,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
     }
     unsafe {
         apply_control_theme(process_list);
-        let old = SetWindowLongPtrW(
-            process_list,
-            GWLP_WNDPROC,
-            process_list_proc as *const () as usize as isize,
-        );
-        PROCESS_LIST_OLD_PROC.store(old, Ordering::Relaxed);
+        subclass_control(process_list, process_list_proc);
     }
 
     create_button(
@@ -925,7 +940,7 @@ fn create_controls(hwnd: HWND, app: &mut App) -> anyhow::Result<()> {
         (TAB_EXCEPTIONS, "Исключения"),
         (TAB_DATA, "Слова и история"),
         (TAB_MORE, "Интерфейс"),
-        (TAB_GUIDE, "Инструкция по использованию"),
+        (TAB_GUIDE, "Инструкция"),
     ] {
         create_button(
             hwnd,
@@ -1121,6 +1136,444 @@ fn apply_control_theme(control: HWND) {
     }
 }
 
+fn apply_round_region(control: HWND, width: i32, height: i32, radius: i32) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
+        if region.is_null() {
+            return;
+        }
+        if SetWindowRgn(control, region, 1) == 0 {
+            DeleteObject(region as HGDIOBJ);
+        }
+    }
+}
+
+fn is_edit_id(id: i32) -> bool {
+    matches!(
+        id,
+        EDIT_PAUSE
+            | EDIT_UNDO
+            | EDIT_EXCEPTION_WORDS
+            | EDIT_DATA_WORD
+            | EDIT_DATA_SEARCH
+            | EDIT_HISTORY_LIMIT
+            | EDIT_SNIPPET_TRIGGER
+            | EDIT_SNIPPET_TEXT
+    )
+}
+
+/// Gives an EDIT control rounded corners and text padding so it matches the
+/// rest of the owner-drawn UI. The frame itself is painted in `paint_edit_frame`.
+fn configure_edit(control: HWND) {
+    unsafe {
+        let dpi = win32::dpi_for_window(control);
+        let s = |value: i32| win32::scale(value, dpi);
+        let mut window: RECT = std::mem::zeroed();
+        GetWindowRect(control, &mut window);
+        apply_round_region(
+            control,
+            window.right - window.left,
+            window.bottom - window.top,
+            s(16),
+        );
+        let pad_x = s(10);
+        let margins = ((pad_x as isize) << 16) | pad_x as isize;
+        SendMessageW(
+            control,
+            EM_SETMARGINS,
+            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+            margins,
+        );
+        let style = GetWindowLongPtrW(control, GWL_STYLE);
+        if style & ES_MULTILINE as isize != 0 {
+            let mut client: RECT = std::mem::zeroed();
+            GetClientRect(control, &mut client);
+            let pad_y = s(6);
+            let mut format = RECT {
+                left: client.left + pad_x,
+                top: client.top + pad_y,
+                right: (client.right - pad_x).max(client.left + pad_x + 1),
+                bottom: (client.bottom - pad_y).max(client.top + pad_y + 1),
+            };
+            SendMessageW(control, EM_SETRECTNP, 0, &mut format as *mut RECT as isize);
+        }
+    }
+}
+
+unsafe fn paint_edit_frame(hwnd: HWND) {
+    let hdc = GetWindowDC(hwnd);
+    if hdc.is_null() {
+        return;
+    }
+    let mut window: RECT = std::mem::zeroed();
+    GetWindowRect(hwnd, &mut window);
+    let width = window.right - window.left;
+    let height = window.bottom - window.top;
+    if width > 0 && height > 0 {
+        let dpi = win32::dpi_for_window(hwnd);
+        let radius = win32::scale(16, dpi);
+        let enabled = IsWindowEnabled(hwnd) != 0;
+        let focused = enabled && GetFocus() == hwnd && GetActiveWindow() == GetParent(hwnd);
+        let hovered = enabled && is_hovered(hwnd);
+        let border = if focused {
+            theme::accent()
+        } else if !enabled {
+            theme::border_soft()
+        } else if hovered {
+            theme::border_strong()
+        } else {
+            theme::border()
+        };
+        let frame = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        theme::round_outline(hdc, &frame, radius, border);
+        if focused {
+            let inner = RECT {
+                left: 1,
+                top: 1,
+                right: width - 1,
+                bottom: height - 1,
+            };
+            theme::round_outline(hdc, &inner, (radius - 2).max(4), border);
+        }
+    }
+    ReleaseDC(hwnd, hdc);
+}
+
+unsafe extern "system" fn edit_subclass_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => {
+            track_leave(hwnd);
+            if !is_hovered(hwnd) {
+                HOVER_HWND.store(hwnd as isize, Ordering::Relaxed);
+                win32::invalidate(hwnd);
+            }
+        }
+        WM_MOUSELEAVE => {
+            untrack_leave(hwnd);
+            if is_hovered(hwnd) {
+                HOVER_HWND.store(0, Ordering::Relaxed);
+            }
+            win32::invalidate(hwnd);
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let result = forward_control_proc(hwnd, message, wparam, lparam);
+            win32::invalidate(hwnd);
+            return result;
+        }
+        WM_PAINT => {
+            let result = forward_control_proc(hwnd, message, wparam, lparam);
+            paint_edit_frame(hwnd);
+            return result;
+        }
+        WM_NCPAINT => {
+            let result = forward_control_proc(hwnd, message, wparam, lparam);
+            paint_edit_frame(hwnd);
+            return result;
+        }
+        WM_SIZE => {
+            let result = forward_control_proc(hwnd, message, wparam, lparam);
+            configure_edit(hwnd);
+            win32::invalidate(hwnd);
+            return result;
+        }
+        WM_NCDESTROY => {
+            untrack_leave(hwnd);
+            clear_window_hover(hwnd);
+            let old = original_proc(hwnd);
+            forget_subclass(hwnd);
+            return match old {
+                Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+                None => DefWindowProcW(hwnd, message, wparam, lparam),
+            };
+        }
+        _ => {}
+    }
+    forward_control_proc(hwnd, message, wparam, lparam)
+}
+
+unsafe fn forward_control_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match original_proc(hwnd) {
+        Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+        None => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+fn old_procs() -> &'static Mutex<HashMap<isize, isize>> {
+    OLD_PROCS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn original_proc(hwnd: HWND) -> WNDPROC {
+    let old = old_procs()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&(hwnd as isize)).copied());
+    old.map(|proc| unsafe { std::mem::transmute::<isize, WNDPROC>(proc) })
+        .unwrap_or(None)
+}
+
+unsafe fn subclass_control(
+    hwnd: HWND,
+    proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+) {
+    let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as *const () as usize as isize);
+    if old != 0 {
+        if let Ok(mut map) = old_procs().lock() {
+            map.insert(hwnd as isize, old);
+        }
+    }
+}
+
+fn forget_subclass(hwnd: HWND) {
+    if let Ok(mut map) = old_procs().lock() {
+        map.remove(&(hwnd as isize));
+    }
+}
+
+fn is_hovered(hwnd: HWND) -> bool {
+    HOVER_HWND.load(Ordering::Relaxed) == hwnd as isize
+}
+
+fn clear_window_hover(hwnd: HWND) {
+    if is_hovered(hwnd) {
+        HOVER_HWND.store(0, Ordering::Relaxed);
+    }
+}
+
+fn track_leave(hwnd: HWND) {
+    if TRACKED_HWND.load(Ordering::Relaxed) == hwnd as isize {
+        return;
+    }
+    let mut event = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    if unsafe { TrackMouseEvent(&mut event) } != 0 {
+        TRACKED_HWND.store(hwnd as isize, Ordering::Relaxed);
+    }
+}
+
+fn untrack_leave(hwnd: HWND) {
+    if TRACKED_HWND.load(Ordering::Relaxed) == hwnd as isize {
+        TRACKED_HWND.store(0, Ordering::Relaxed);
+    }
+}
+
+fn hover_slot(id: i32) -> Option<&'static AtomicI32> {
+    match id {
+        LIST_ID => Some(&LAYOUTS_HOVER),
+        LIST_DATA => Some(&DATA_HOVER),
+        LIST_PROCESSES => Some(&PROCESS_HOVER),
+        _ => None,
+    }
+}
+
+fn list_hover_index(id: i32) -> i32 {
+    hover_slot(id)
+        .map(|slot| slot.load(Ordering::Relaxed))
+        .unwrap_or(-1)
+}
+
+fn set_list_hover(hwnd: HWND, index: i32) {
+    let id = unsafe { GetDlgCtrlID(hwnd) };
+    let Some(slot) = hover_slot(id) else {
+        return;
+    };
+    if slot.swap(index, Ordering::Relaxed) != index {
+        unsafe {
+            win32::invalidate(hwnd);
+        }
+    }
+}
+
+fn update_list_hover(hwnd: HWND, lparam: LPARAM) {
+    track_leave(hwnd);
+    let result = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lparam)
+    };
+    let outside = (result >> 16) & 1;
+    let index = if outside != 0 {
+        -1
+    } else {
+        (result & 0xFFFF) as i32
+    };
+    set_list_hover(hwnd, index);
+}
+
+/// Paints a friendly placeholder inside an owner-drawn list when it has no rows.
+/// Returns false when the list has items and the default paint must run.
+unsafe fn paint_empty_list(hwnd: HWND) -> bool {
+    let count = windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(hwnd, LB_GETCOUNT, 0, 0);
+    if count != 0 {
+        return false;
+    }
+    let id = GetDlgCtrlID(hwnd);
+    let parent = GetParent(hwnd);
+    let app_ptr = GetWindowLongPtrW(parent, GWLP_USERDATA) as *const App;
+    if app_ptr.is_null() {
+        return false;
+    }
+    let app = &*app_ptr;
+    let (title, subtitle) = match id {
+        LIST_ID => ("Раскладки Windows не найдены", "Нажмите «Обновить список»"),
+        LIST_PROCESSES => ("Нет доступных программ", "Нажмите «Обновить список»"),
+        LIST_DATA => match app.settings_data_mode {
+            DATA_HISTORY => {
+                if app.history_query.trim().is_empty() {
+                    (
+                        "История исправлений пуста",
+                        "Исправленные слова появятся здесь",
+                    )
+                } else {
+                    ("Ничего не найдено", "Попробуйте изменить запрос")
+                }
+            }
+            DATA_RULES => (
+                "Правил пока нет",
+                "Нажмите Pause дважды на слове, чтобы запомнить правило",
+            ),
+            DATA_WORDS => ("Своих слов пока нет", "Добавьте слово в поле ниже"),
+            _ => (
+                "Сниппетов пока нет",
+                "Заполните триггер и текст замены, затем нажмите «Добавить сниппет»",
+            ),
+        },
+        _ => return false,
+    };
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    let mut client: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut client);
+    let background = if id == LIST_PROCESSES {
+        theme::window_bg()
+    } else {
+        theme::surface()
+    };
+    theme::fill(hdc, &client, background);
+    let dpi = app.dpi;
+    let s = |value: i32| win32::scale(value, dpi);
+    let middle = (client.top + client.bottom) / 2;
+    let title_rect = RECT {
+        left: client.left + s(16),
+        top: middle - s(28),
+        right: client.right - s(16),
+        bottom: middle - s(2),
+    };
+    let subtitle_rect = RECT {
+        left: client.left + s(16),
+        top: middle + s(2),
+        right: client.right - s(16),
+        bottom: middle + s(26),
+    };
+    win32::draw_text(
+        hdc,
+        title,
+        title_rect,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+        app.bold_font,
+        theme::text_muted(),
+    );
+    win32::draw_text(
+        hdc,
+        subtitle,
+        subtitle_rect,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+        app.small_font,
+        theme::text_dim(),
+    );
+    EndPaint(hwnd, &ps);
+    true
+}
+
+unsafe extern "system" fn button_subclass_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => {
+            track_leave(hwnd);
+            if !is_hovered(hwnd) {
+                HOVER_HWND.store(hwnd as isize, Ordering::Relaxed);
+                win32::invalidate(hwnd);
+            }
+        }
+        WM_MOUSELEAVE => {
+            untrack_leave(hwnd);
+            if is_hovered(hwnd) {
+                HOVER_HWND.store(0, Ordering::Relaxed);
+            }
+            win32::invalidate(hwnd);
+        }
+        WM_NCDESTROY => {
+            untrack_leave(hwnd);
+            clear_window_hover(hwnd);
+            let old = original_proc(hwnd);
+            forget_subclass(hwnd);
+            return match old {
+                Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+                None => DefWindowProcW(hwnd, message, wparam, lparam),
+            };
+        }
+        _ => {}
+    }
+    match original_proc(hwnd) {
+        Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+        None => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn list_hover_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEMOVE => update_list_hover(hwnd, lparam),
+        WM_MOUSELEAVE => {
+            untrack_leave(hwnd);
+            set_list_hover(hwnd, -1);
+        }
+        WM_PAINT if paint_empty_list(hwnd) => return 0,
+        WM_NCDESTROY => {
+            untrack_leave(hwnd);
+            set_list_hover(hwnd, -1);
+            let old = original_proc(hwnd);
+            forget_subclass(hwnd);
+            return match old {
+                Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+                None => DefWindowProcW(hwnd, message, wparam, lparam),
+            };
+        }
+        _ => {}
+    }
+    match original_proc(hwnd) {
+        Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+        None => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
 /// Reapply the current theme to native children that draw their own
 /// scrollbars (lists and multiline edits).
 pub fn apply_control_themes(app: &App) {
@@ -1143,6 +1596,9 @@ pub fn apply_control_themes(app: &App) {
         let control = unsafe { GetDlgItem(app.settings, id) };
         if !control.is_null() {
             apply_control_theme(control);
+            unsafe {
+                win32::invalidate(control);
+            }
         }
     }
 }
@@ -1156,7 +1612,7 @@ fn create_edit(
     let edit_class = win32::to_wide("EDIT");
     let control = unsafe {
         CreateWindowExW(
-            WS_EX_CLIENTEDGE,
+            0,
             edit_class.as_ptr(),
             null(),
             style,
@@ -1177,6 +1633,10 @@ fn create_edit(
         ));
     }
     apply_control_theme(control);
+    unsafe {
+        subclass_control(control, edit_subclass_proc);
+    }
+    configure_edit(control);
     Ok(())
 }
 
@@ -1210,6 +1670,9 @@ fn create_button(
             "не удалось создать элемент управления: {}",
             win32::last_error_text()
         ));
+    }
+    unsafe {
+        subclass_control(control, button_subclass_proc);
     }
     Ok(())
 }
@@ -1341,20 +1804,23 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     unsafe {
         let list = GetDlgItem(hwnd, LIST_ID);
         if !list.is_null() {
+            let list_width = width - 2;
+            let list_height = m.list_height - 2;
             MoveWindow(
                 list,
                 m.margin + 1,
                 m.list_top + 1,
-                width - 2,
-                m.list_height - 2,
+                list_width,
+                list_height,
                 1,
             );
             windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(
                 list,
                 LB_SETITEMHEIGHT,
                 0,
-                s(34) as isize,
+                s(38) as isize,
             );
+            apply_round_region(list, list_width, list_height, s(20));
         }
     }
     place(
@@ -1479,12 +1945,8 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
     place_all(&guide_page_placements(&grid, dpi));
 
     // Words and history page: mode buttons, owner-drawn list, action row.
-    place_all(&data_page_placements(
-        &grid,
-        dpi,
-        app.settings_data_mode,
-        m.status_top,
-    ));
+    let data_placements = data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
+    place_all(&data_placements);
     unsafe {
         let data_list = GetDlgItem(hwnd, LIST_DATA);
         if !data_list.is_null() {
@@ -1492,8 +1954,14 @@ fn layout_controls(hwnd: HWND, app: &mut App) {
                 data_list,
                 LB_SETITEMHEIGHT,
                 0,
-                s(32) as isize,
+                s(34) as isize,
             );
+            if let Some(list) = data_placements
+                .iter()
+                .find(|placement| placement.id == LIST_DATA)
+            {
+                apply_round_region(data_list, list.width, list.height, s(20));
+            }
         }
     }
 
@@ -1888,7 +2356,6 @@ fn add_process_from_explorer(app: &mut App) {
     app.persist_settings(&format!("В исключения добавлено: {name}."));
 }
 
-static PROCESS_LIST_OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 /// Set when the second press of a double click lands on a process switch.
 /// The first click already toggled on its WM_LBUTTONUP, so the matching
 /// second WM_LBUTTONUP must not toggle the row back.
@@ -1900,7 +2367,7 @@ unsafe extern "system" fn process_list_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let old_proc: WNDPROC = std::mem::transmute(PROCESS_LIST_OLD_PROC.load(Ordering::Relaxed));
+    let old_proc = original_proc(hwnd);
     match message {
         WM_ERASEBKGND => {
             let hdc = wparam as HDC;
@@ -1908,6 +2375,21 @@ unsafe extern "system" fn process_list_proc(
             GetClientRect(hwnd, &mut client);
             theme::fill(hdc, &client, theme::window_bg());
             return 1;
+        }
+        WM_MOUSEMOVE => update_list_hover(hwnd, lparam),
+        WM_MOUSELEAVE => {
+            untrack_leave(hwnd);
+            set_list_hover(hwnd, -1);
+        }
+        WM_PAINT if paint_empty_list(hwnd) => return 0,
+        WM_NCDESTROY => {
+            untrack_leave(hwnd);
+            set_list_hover(hwnd, -1);
+            forget_subclass(hwnd);
+            return match old_proc {
+                Some(old) => CallWindowProcW(Some(old), hwnd, message, wparam, lparam),
+                None => DefWindowProcW(hwnd, message, wparam, lparam),
+            };
         }
         WM_LBUTTONDOWN => {
             // A new press starts a new gesture; never carry a stale skip over.
@@ -1963,8 +2445,8 @@ unsafe extern "system" fn process_list_proc(
         }
         _ => {}
     }
-    if old_proc.is_some() {
-        CallWindowProcW(old_proc, hwnd, message, wparam, lparam)
+    if let Some(old_proc) = old_proc {
+        CallWindowProcW(Some(old_proc), hwnd, message, wparam, lparam)
     } else {
         DefWindowProcW(hwnd, message, wparam, lparam)
     }
@@ -2066,21 +2548,13 @@ fn fill_data_controls(app: &mut App) {
     }
     let hwnd = app.settings;
     let mode = app.settings_data_mode;
-    for (id, label, active) in [
-        (BTN_DATA_HISTORY, "История", mode == DATA_HISTORY),
-        (BTN_DATA_RULES, "Правила", mode == DATA_RULES),
-        (BTN_DATA_WORDS, "Свои слова", mode == DATA_WORDS),
-        (BTN_DATA_SNIPPETS, "Сниппеты", mode == DATA_SNIPPETS),
+    for (id, label) in [
+        (BTN_DATA_HISTORY, "История"),
+        (BTN_DATA_RULES, "Правила"),
+        (BTN_DATA_WORDS, "Свои слова"),
+        (BTN_DATA_SNIPPETS, "Сниппеты"),
     ] {
-        set_control_text(
-            hwnd,
-            id,
-            &if active {
-                format!("• {label}")
-            } else {
-                label.to_string()
-            },
-        );
+        set_control_text(hwnd, id, label);
     }
     let show_words = mode == DATA_WORDS;
     let show_action = mode == DATA_HISTORY;
@@ -2145,6 +2619,9 @@ fn fill_data_controls(app: &mut App) {
                 reset_snippet_editor(app);
             }
         }
+    }
+    unsafe {
+        win32::invalidate(list);
     }
 }
 
@@ -3230,6 +3707,7 @@ pub fn refresh(app: &mut App) {
     update_buttons(app);
     refresh_page(app);
     unsafe {
+        win32::invalidate(list);
         win32::invalidate(hwnd);
     }
 }
@@ -3512,10 +3990,21 @@ fn paint(app: &mut App, hwnd: HWND) {
             right: text_right,
             bottom: status_top + s(24),
         };
+        let mut status_text = status;
+        if app.status_error || app.capture_active {
+            let (background, border) = if app.status_error {
+                (theme::error_soft(), theme::error_border())
+            } else {
+                (theme::accent_soft(), theme::accent_soft_border())
+            };
+            theme::round_rect(hdc, &status, s(14), background, border);
+            status_text.left += s(10);
+            status_text.right -= s(10);
+        }
         win32::draw_text(
             hdc,
             &app.status,
-            status,
+            status_text,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             app.body_font,
             status_color,
@@ -3627,7 +4116,7 @@ fn paint_layouts(app: &App, hdc: HDC, m: &LayoutMetrics, client: &RECT) {
             right,
             bottom: m.list_top + m.list_height,
         };
-        theme::frame(hdc, &panel, theme::border());
+        theme::round_rect(hdc, &panel, s(20), theme::surface(), theme::border());
     }
 }
 
@@ -3659,6 +4148,14 @@ fn paint_autocorrect(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             app.body_font,
             theme::text_muted(),
         );
+
+        let card = RECT {
+            left: m.margin - s(8),
+            top: s(124),
+            right: right + s(8),
+            bottom: s(506),
+        };
+        theme::round_rect(hdc, &card, s(20), theme::surface(), theme::border());
 
         let label = |text: &str, left: i32, top: i32, width: i32| {
             let rect = RECT {
@@ -3783,6 +4280,21 @@ fn paint_more(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             theme::text_muted(),
         );
 
+        let card = RECT {
+            left: m.margin - s(8),
+            top: s(124),
+            right: right + s(8),
+            bottom: s(372),
+        };
+        theme::round_rect(hdc, &card, s(20), theme::surface(), theme::border());
+        let divider = RECT {
+            left: m.margin,
+            top: s(245),
+            right,
+            bottom: s(245) + 1,
+        };
+        theme::fill(hdc, &divider, theme::border_soft());
+
         let label = |text: &str, top: i32| {
             let rect = RECT {
                 left: m.margin,
@@ -3852,7 +4364,7 @@ fn paint_guide(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
         let cards = guide_card_rects(&grid, dpi);
         for (index, card) in cards.iter().enumerate() {
             let (title, bullets) = &GUIDE_CARDS[index];
-            theme::round_rect(hdc, card, s(8), theme::surface(), theme::border_soft());
+            theme::round_rect(hdc, card, s(20), theme::surface(), theme::border());
             let title_rect = RECT {
                 left: card.left + s(12),
                 top: card.top + s(9),
@@ -3870,20 +4382,16 @@ fn paint_guide(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             for (bullet_index, bullet) in bullets.iter().enumerate() {
                 let bullet_top =
                     card.top + s(GUIDE_BULLET_TOP + bullet_index as i32 * GUIDE_BULLET_STEP);
+                let marker_center_x = card.left + s(17);
+                let marker_center_y = bullet_top + s(10);
+                let dot = s(5);
                 let marker = RECT {
-                    left: card.left + s(12),
-                    top: bullet_top,
-                    right: card.left + s(22),
-                    bottom: bullet_top + s(20),
+                    left: marker_center_x - dot / 2,
+                    top: marker_center_y - dot / 2,
+                    right: marker_center_x - dot / 2 + dot,
+                    bottom: marker_center_y - dot / 2 + dot,
                 };
-                win32::draw_text(
-                    hdc,
-                    "•",
-                    marker,
-                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                    app.body_font,
-                    theme::accent_light(),
-                );
+                theme::ellipse(hdc, &marker, theme::accent_light(), theme::accent_light());
                 let text_rect = RECT {
                     left: card.left + s(24),
                     top: bullet_top,
@@ -3953,6 +4461,23 @@ fn paint_data(app: &App, hdc: HDC, m: &LayoutMetrics, right: i32) {
             app.body_font,
             theme::text_muted(),
         );
+        {
+            let grid = content_grid(right + m.margin, m.margin, dpi);
+            let list_top = if app.settings_data_mode == DATA_SNIPPETS {
+                s(308)
+            } else {
+                s(208)
+            };
+            let extra = m.status_top - s(512);
+            let list_bottom = s(446) + extra;
+            let card = RECT {
+                left: grid.x1,
+                top: list_top - 1,
+                right: grid.right,
+                bottom: list_bottom + 1,
+            };
+            theme::round_rect(hdc, &card, s(20), theme::surface(), theme::border());
+        }
         if app.settings_data_mode == DATA_HISTORY {
             let grid = content_grid(right + m.margin, m.margin, dpi);
             let placements = data_page_placements(&grid, dpi, app.settings_data_mode, m.status_top);
@@ -4109,7 +4634,8 @@ fn is_checkbox(id: i32) -> bool {
 }
 
 fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
-    let selected = match dis.CtlID as i32 {
+    let id = dis.CtlID as i32;
+    let selected = match id {
         TAB_LAYOUTS => app.settings_page == PAGE_LAYOUTS,
         TAB_AUTOCORRECT => app.settings_page == PAGE_AUTOCORRECT,
         TAB_EXCEPTIONS => app.settings_page == PAGE_EXCEPTIONS,
@@ -4119,39 +4645,42 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
         _ => false,
     };
     let focused = dis.itemState & ODS_FOCUS != 0;
+    let hovered = is_hovered(dis.hwndItem);
+    let dpi = app.dpi;
+    let s = |value: i32| win32::scale(value, dpi);
     let text = control_text(dis.hwndItem);
-    let font = if selected {
-        app.bold_font
+    let rect = dis.rcItem;
+    let radius = (rect.bottom - rect.top).max(1);
+    let (fill, border, color, font) = if selected {
+        (
+            theme::accent(),
+            theme::accent(),
+            theme::accent_text(),
+            app.bold_font,
+        )
+    } else if hovered {
+        (
+            theme::surface_hover(),
+            theme::border(),
+            theme::text(),
+            app.body_font,
+        )
     } else {
-        app.body_font
-    };
-    let color = if selected {
-        theme::accent_light()
-    } else {
-        theme::text_muted()
+        (
+            theme::window_bg(),
+            theme::window_bg(),
+            theme::text_muted(),
+            app.body_font,
+        )
     };
     unsafe {
-        theme::fill(
-            dis.hDC,
-            &dis.rcItem,
-            if selected {
-                theme::surface()
-            } else {
-                theme::window_bg()
-            },
-        );
-        if selected {
-            let underline = RECT {
-                left: dis.rcItem.left,
-                top: dis.rcItem.bottom - 2,
-                right: dis.rcItem.right,
-                bottom: dis.rcItem.bottom,
-            };
-            theme::fill(dis.hDC, &underline, theme::accent());
-        }
-        // Labels wrap to two lines when needed (the guide tab on six-tab
-        // layouts); measure first so the wrapped block stays vertically centered.
-        let measured = dis.rcItem;
+        theme::round_rect(dis.hDC, &rect, radius, fill, border);
+        // Longer labels wrap to two lines inside the pill so they stay readable
+        // at the minimum window width and higher DPI scales.
+        let mut text_rect = rect;
+        text_rect.left += s(6);
+        text_rect.right -= s(6);
+        let measured = text_rect;
         win32::draw_text(
             dis.hDC,
             &text,
@@ -4161,8 +4690,7 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
             color,
         );
         let text_height = measured.bottom - measured.top;
-        let mut text_rect = dis.rcItem;
-        text_rect.top += ((text_rect.bottom - text_rect.top) - text_height).max(0) / 2;
+        text_rect.top += ((rect.bottom - rect.top) - text_height).max(0) / 2;
         win32::draw_text(
             dis.hDC,
             &text,
@@ -4172,16 +4700,35 @@ fn draw_tab(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
             color,
         );
         if focused {
+            let inset = s(4);
             let focus = RECT {
-                left: dis.rcItem.left + 4,
-                top: dis.rcItem.top + 4,
-                right: dis.rcItem.right - 4,
-                bottom: dis.rcItem.bottom - 6,
+                left: rect.left + inset,
+                top: rect.top + inset,
+                right: rect.right - inset,
+                bottom: rect.bottom - inset,
             };
-            DrawFocusRect(dis.hDC, &focus);
+            theme::round_outline(
+                dis.hDC,
+                &focus,
+                (radius - inset * 2).max(s(4)),
+                if selected {
+                    theme::accent_text()
+                } else {
+                    theme::accent_light()
+                },
+            );
         }
     }
     true
+}
+
+fn row_pill(row: &RECT, dpi: u32) -> RECT {
+    RECT {
+        left: row.left + win32::scale(4, dpi),
+        top: row.top + win32::scale(2, dpi),
+        right: row.right - win32::scale(4, dpi),
+        bottom: row.bottom - win32::scale(2, dpi),
+    }
 }
 
 fn draw_list_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
@@ -4205,69 +4752,63 @@ fn draw_list_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     };
     let selected = dis.itemState & ODS_SELECTED != 0;
     let focused = dis.itemState & ODS_FOCUS != 0;
+    let hovered = list_hover_index(LIST_ID) == index as i32;
     let dpi = app.dpi;
+    let s = |value: i32| win32::scale(value, dpi);
     let row = dis.rcItem;
+    let pill = row_pill(&row, dpi);
     let text_color = if selected {
-        theme::accent_text()
+        theme::selection_text()
     } else {
         theme::text()
     };
-    let muted = if selected {
-        theme::accent_muted()
-    } else {
-        theme::text_muted()
-    };
-    let error_color = if selected {
-        theme::error_on_accent()
-    } else {
-        theme::error()
-    };
+    let muted = theme::text_muted();
 
-    let icon_size = win32::scale(28, dpi);
-    let dot_width = win32::scale(16, dpi);
-    let flag_x = row.left + win32::scale(8, dpi) + dot_width;
+    let icon_size = s(28);
+    let dot_width = s(16);
+    let flag_x = row.left + s(8) + dot_width;
     let middle = (row.top + row.bottom) / 2;
     let icon_y = middle - icon_size / 2;
 
     unsafe {
-        theme::fill(
-            dis.hDC,
-            &row,
-            if selected {
-                theme::accent()
+        theme::fill(dis.hDC, &row, theme::surface());
+        if selected || hovered {
+            let (fill, border) = if selected {
+                (theme::selection_bg(), theme::selection_border())
             } else {
-                theme::surface()
-            },
-        );
+                (theme::surface_hover(), theme::border_soft())
+            };
+            theme::round_rect(dis.hDC, &pill, s(12), fill, border);
+            if selected {
+                let bar = RECT {
+                    left: pill.left + s(3),
+                    top: pill.top + s(8),
+                    right: pill.left + s(6),
+                    bottom: pill.bottom - s(8),
+                };
+                theme::round_rect(dis.hDC, &bar, s(3), theme::accent(), theme::accent());
+            }
+        }
         if !selected && index + 1 < app.layouts.len() {
             let line = RECT {
-                left: row.left,
+                left: row.left + s(14),
                 top: row.bottom - 1,
-                right: row.right,
+                right: row.right - s(14),
                 bottom: row.bottom,
             };
             theme::fill(dis.hDC, &line, theme::row_line());
         }
         let current = app.current_klid.as_deref() == Some(klid.as_str());
         if current {
+            let dot_size = s(6);
+            let center_x = row.left + s(8) + dot_width / 2;
             let dot = RECT {
-                left: row.left + win32::scale(8, dpi),
-                top: row.top,
-                right: row.left + win32::scale(8, dpi) + dot_width,
-                bottom: row.bottom,
+                left: center_x - dot_size / 2,
+                top: middle - dot_size / 2,
+                right: center_x - dot_size / 2 + dot_size,
+                bottom: middle - dot_size / 2 + dot_size,
             };
-            win32::draw_text(
-                dis.hDC,
-                "●",
-                dot,
-                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-                app.bold_font,
-                if selected {
-                    theme::accent_text()
-                } else {
-                    theme::accent_light()
-                },
-            );
+            theme::ellipse(dis.hDC, &dot, theme::accent_light(), theme::accent_light());
         }
         let icon = app.flag_icon(country.as_deref(), icon_size as u32);
         if !icon.is_null() {
@@ -4284,13 +4825,97 @@ fn draw_list_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
             );
         }
 
-        let hotkey_width = win32::scale(150, dpi);
-        let hotkey_left = row.right - win32::scale(12, dpi) - hotkey_width;
-        let name_left = flag_x + icon_size + win32::scale(10, dpi);
-        let mut name_rect = RECT {
+        let hotkey = app.hotkey_text(&klid);
+        let error = app.hotkey_errors.get(&klid).cloned();
+        let capturing = app.capture_active && app.capture_target.as_deref() == Some(klid.as_str());
+        let (hotkey_text, badge_style) = if capturing {
+            ("нажмите…".to_string(), 1)
+        } else if let Some(error) = &error {
+            (format!("⚠ {}", error_short(error)), 2)
+        } else if let Some(hotkey) = hotkey {
+            (hotkey, 3)
+        } else {
+            ("не назначено".to_string(), 0)
+        };
+        let area_right = row.right - s(12);
+        let badge_font = if badge_style == 0 {
+            app.body_font
+        } else {
+            app.bold_font
+        };
+        let (measured_width, _) = win32::measure_text(dis.hDC, &hotkey_text, badge_font);
+        let text_width = measured_width.min(s(160)).max(s(24));
+        let mut name_left = flag_x + icon_size + s(10);
+        if badge_style == 0 {
+            let hotkey_left = area_right - text_width;
+            let hotkey_rect = RECT {
+                left: hotkey_left,
+                top: row.top,
+                right: area_right,
+                bottom: row.bottom,
+            };
+            win32::draw_text(
+                dis.hDC,
+                &hotkey_text,
+                hotkey_rect,
+                DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+                app.body_font,
+                muted,
+            );
+            name_left = name_left.min(hotkey_left - s(8));
+        } else {
+            let badge_height = s(22);
+            let badge_width = (text_width + s(16)).max(s(48));
+            let badge = RECT {
+                left: area_right - badge_width,
+                top: middle - badge_height / 2,
+                right: area_right,
+                bottom: middle - badge_height / 2 + badge_height,
+            };
+            let (mut fill, mut border, mut color) = match badge_style {
+                1 => (
+                    theme::accent_soft(),
+                    theme::accent_soft_border(),
+                    theme::accent_light(),
+                ),
+                2 => (theme::error_soft(), theme::error_border(), theme::error()),
+                _ => (
+                    theme::chip_bg(),
+                    theme::chip_border(),
+                    theme::accent_light(),
+                ),
+            };
+            if selected {
+                fill = theme::surface();
+                border = if badge_style == 2 {
+                    theme::error_border()
+                } else {
+                    theme::selection_border()
+                };
+                color = if badge_style == 2 {
+                    theme::error()
+                } else {
+                    theme::accent_light()
+                };
+            }
+            theme::round_rect(dis.hDC, &badge, s(22), fill, border);
+            let mut inner = badge;
+            inner.left += s(8);
+            inner.right -= s(8);
+            win32::draw_text(
+                dis.hDC,
+                &hotkey_text,
+                inner,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+                app.bold_font,
+                color,
+            );
+            name_left = name_left.min(badge.left - s(8));
+        }
+        let name_rect = RECT {
             left: name_left,
             top: row.top,
-            right: hotkey_left - win32::scale(8, dpi),
+            right: (area_right).max(name_left + s(24)),
             bottom: row.bottom,
         };
         win32::draw_text(
@@ -4306,36 +4931,15 @@ fn draw_list_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
             text_color,
         );
 
-        let hotkey = app.hotkey_text(&klid);
-        let error = app.hotkey_errors.get(&klid).cloned();
-        let text = if app.capture_active && app.capture_target.as_deref() == Some(klid.as_str()) {
-            "нажмите…".to_string()
-        } else if let Some(error) = &error {
-            format!("⚠ {}", error_short(error))
-        } else {
-            hotkey.unwrap_or_else(|| "не назначено".to_string())
-        };
-        name_rect.left = hotkey_left;
-        name_rect.right = row.right - win32::scale(12, dpi);
-        name_rect.top = row.top;
-        name_rect.bottom = row.bottom;
-        win32::draw_text(
-            dis.hDC,
-            &text,
-            name_rect,
-            DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-            app.body_font,
-            if error.is_some() { error_color } else { muted },
-        );
-
         if focused {
+            let inset = s(1);
             let focus = RECT {
-                left: row.left + 1,
-                top: row.top + 1,
-                right: row.right - 1,
-                bottom: row.bottom - 1,
+                left: pill.left + inset,
+                top: pill.top + inset,
+                right: pill.right - inset,
+                bottom: pill.bottom - inset,
             };
-            DrawFocusRect(dis.hDC, &focus);
+            theme::round_outline(dis.hDC, &focus, s(10), theme::accent_light());
         }
     }
     true
@@ -4350,31 +4954,50 @@ fn draw_data_item(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
     }
     let selected = dis.itemState & ODS_SELECTED != 0;
     let focused = dis.itemState & ODS_FOCUS != 0;
+    let hovered = list_hover_index(LIST_DATA) == dis.itemID as i32;
     let row = dis.rcItem;
     let dpi = app.dpi;
+    let s = |value: i32| win32::scale(value, dpi);
+    let pill = row_pill(&row, dpi);
     let text = list_item_text(dis.hwndItem, dis.itemID);
+    let count = unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW(dis.hwndItem, LB_GETCOUNT, 0, 0)
+            as u32
+    };
     unsafe {
-        theme::fill(
-            dis.hDC,
-            &row,
-            if selected {
-                theme::accent()
+        theme::fill(dis.hDC, &row, theme::surface());
+        if selected || hovered {
+            let (fill, border) = if selected {
+                (theme::selection_bg(), theme::selection_border())
             } else {
-                theme::surface()
-            },
-        );
-        if !selected {
+                (theme::surface_hover(), theme::border_soft())
+            };
+            theme::round_rect(dis.hDC, &pill, s(12), fill, border);
+            if selected {
+                let bar = RECT {
+                    left: pill.left + s(3),
+                    top: pill.top + s(7),
+                    right: pill.left + s(6),
+                    bottom: pill.bottom - s(7),
+                };
+                theme::round_rect(dis.hDC, &bar, s(3), theme::accent(), theme::accent());
+            }
+        }
+        if !selected && dis.itemID + 1 < count {
             let line = RECT {
-                left: row.left,
+                left: row.left + s(14),
                 top: row.bottom - 1,
-                right: row.right,
+                right: row.right - s(14),
                 bottom: row.bottom,
             };
             theme::fill(dis.hDC, &line, theme::row_line());
         }
-        let mut text_rect = row;
-        text_rect.left += win32::scale(10, dpi);
-        text_rect.right -= win32::scale(10, dpi);
+        let text_rect = RECT {
+            left: row.left + s(16),
+            top: row.top,
+            right: row.right - s(14),
+            bottom: row.bottom,
+        };
         win32::draw_text(
             dis.hDC,
             &text,
@@ -4382,19 +5005,20 @@ fn draw_data_item(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             app.body_font,
             if selected {
-                theme::accent_text()
+                theme::selection_text()
             } else {
                 theme::text()
             },
         );
         if focused {
+            let inset = s(1);
             let focus = RECT {
-                left: row.left + 1,
-                top: row.top + 1,
-                right: row.right - 1,
-                bottom: row.bottom - 1,
+                left: pill.left + inset,
+                top: pill.top + inset,
+                right: pill.right - inset,
+                bottom: pill.bottom - inset,
             };
-            DrawFocusRect(dis.hDC, &focus);
+            theme::round_outline(dis.hDC, &focus, s(10), theme::accent_light());
         }
     }
     true
@@ -4440,22 +5064,35 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
         return true;
     };
     let dpi = app.dpi;
+    let s = |value: i32| win32::scale(value, dpi);
     let row = dis.rcItem;
     let card = process_row_card(&row, dpi);
+    let hovered = list_hover_index(LIST_PROCESSES) == index as i32;
+    let focused = dis.itemState & ODS_FOCUS != 0;
 
     unsafe {
         theme::fill(dis.hDC, &row, theme::window_bg());
         theme::round_rect(
             dis.hDC,
             &card,
-            win32::scale(8, dpi),
-            theme::surface(),
-            theme::border_soft(),
+            s(16),
+            if hovered {
+                theme::surface_hover()
+            } else {
+                theme::surface()
+            },
+            if focused {
+                theme::accent_soft_border()
+            } else if hovered {
+                theme::border_strong()
+            } else {
+                theme::border_soft()
+            },
         );
     }
 
-    let icon_size = win32::scale(30, dpi);
-    let icon_x = card.left + win32::scale(12, dpi);
+    let icon_size = s(30);
+    let icon_x = card.left + s(12);
     let icon_y = card.top + (card.bottom - card.top - icon_size) / 2;
     let icon = app.process_icons.icon_for(&entry.path);
     unsafe {
@@ -4478,13 +5115,7 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
                 right: icon_x + icon_size,
                 bottom: icon_y + icon_size,
             };
-            theme::round_rect(
-                dis.hDC,
-                &tile,
-                win32::scale(7, dpi),
-                theme::accent(),
-                theme::accent(),
-            );
+            theme::round_rect(dis.hDC, &tile, s(12), theme::accent(), theme::accent());
             let letter = entry
                 .name
                 .chars()
@@ -4503,13 +5134,13 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     }
 
     let toggle = process_toggle_rect(&card, dpi);
-    let name_left = icon_x + icon_size + win32::scale(12, dpi);
-    let text_right = toggle.left - win32::scale(12, dpi);
+    let name_left = icon_x + icon_size + s(12);
+    let text_right = toggle.left - s(12);
     let name_rect = RECT {
         left: name_left,
-        top: card.top + win32::scale(7, dpi),
+        top: card.top + s(7),
         right: text_right,
-        bottom: card.top + win32::scale(28, dpi),
+        bottom: card.top + s(28),
     };
     unsafe {
         win32::draw_text(
@@ -4528,9 +5159,9 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     };
     let path_rect = RECT {
         left: name_left,
-        top: card.top + win32::scale(27, dpi),
+        top: card.top + s(27),
         right: text_right,
-        bottom: card.bottom - win32::scale(5, dpi),
+        bottom: card.bottom - s(5),
     };
     unsafe {
         win32::draw_text(
@@ -4544,7 +5175,7 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     }
 
     let height = toggle.bottom - toggle.top;
-    let inset = win32::scale(4, dpi);
+    let inset = s(4);
     let knob_size = height - inset * 2;
     let knob_left = if entry.excepted {
         toggle.left + inset
@@ -4559,8 +5190,12 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     };
     let (track_fill, border, knob_color) = if entry.excepted {
         (
-            theme::surface(),
-            theme::toggle_border_off(),
+            theme::toggle_off_bg(),
+            if hovered {
+                theme::border_strong()
+            } else {
+                theme::toggle_border_off()
+            },
             theme::toggle_thumb_off(),
         )
     } else {
@@ -4577,53 +5212,174 @@ fn draw_process_item(app: &mut App, dis: &DRAWITEMSTRUCT) -> bool {
     true
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonKind {
+    Primary,
+    Secondary,
+    Danger,
+    Mode,
+}
+
+fn is_mode_button(id: i32) -> bool {
+    matches!(
+        id,
+        BTN_DATA_HISTORY | BTN_DATA_RULES | BTN_DATA_WORDS | BTN_DATA_SNIPPETS
+    )
+}
+
+fn mode_button_active(app: &App, id: i32) -> bool {
+    match id {
+        BTN_DATA_HISTORY => app.settings_data_mode == DATA_HISTORY,
+        BTN_DATA_RULES => app.settings_data_mode == DATA_RULES,
+        BTN_DATA_WORDS => app.settings_data_mode == DATA_WORDS,
+        BTN_DATA_SNIPPETS => app.settings_data_mode == DATA_SNIPPETS,
+        _ => false,
+    }
+}
+
+fn button_kind(id: i32) -> ButtonKind {
+    match id {
+        BTN_ASSIGN | BTN_ADD_PROCESS | BTN_DATA_ADD | BTN_SNIPPET_ADD | BTN_CHECK_UPDATES
+        | BTN_OPEN_GUIDE => ButtonKind::Primary,
+        BTN_DATA_DELETE | BTN_CLEAR_HISTORY | BTN_CLEAR_RULES | BTN_RESET_CONFIG => {
+            ButtonKind::Danger
+        }
+        _ if is_mode_button(id) => ButtonKind::Mode,
+        _ => ButtonKind::Secondary,
+    }
+}
+
+fn control_background(app: &App, _id: i32) -> u32 {
+    if matches!(app.settings_page, PAGE_AUTOCORRECT | PAGE_MORE) {
+        theme::surface()
+    } else {
+        theme::window_bg()
+    }
+}
+
 fn draw_button(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
+    let id = dis.CtlID as i32;
     let enabled = dis.itemState & ODS_DISABLED == 0;
-    let pressed = dis.itemState & ODS_SELECTED != 0;
+    let pressed = enabled && dis.itemState & ODS_SELECTED != 0;
     let focused = dis.itemState & ODS_FOCUS != 0;
+    let hovered = enabled && is_hovered(dis.hwndItem);
     let dpi = app.dpi;
-    let fill = if pressed {
-        theme::button_pressed()
+    let s = |value: i32| win32::scale(value, dpi);
+    let kind = button_kind(id);
+    let active_mode = is_mode_button(id) && mode_button_active(app, id);
+    let (fill, border, text_color, font) = if !enabled {
+        (
+            theme::surface_alt(),
+            theme::border_soft(),
+            theme::text_disabled(),
+            app.body_font,
+        )
     } else {
-        theme::button_bg()
-    };
-    let border = if !enabled {
-        theme::border_soft()
-    } else if pressed {
-        theme::accent()
-    } else if focused {
-        theme::accent_light()
-    } else {
-        theme::button_border()
-    };
-    let text_color = if enabled {
-        theme::text()
-    } else {
-        theme::text_disabled()
+        match kind {
+            ButtonKind::Primary => {
+                let fill = if pressed {
+                    theme::accent_pressed()
+                } else if hovered {
+                    theme::accent_hover()
+                } else {
+                    theme::accent()
+                };
+                (fill, fill, theme::accent_text(), app.bold_font)
+            }
+            ButtonKind::Danger => {
+                let fill = if pressed {
+                    theme::error_pressed()
+                } else if hovered {
+                    theme::error_hover()
+                } else {
+                    theme::error_soft()
+                };
+                let border = if hovered || focused {
+                    theme::error()
+                } else {
+                    theme::error_border()
+                };
+                (fill, border, theme::error(), app.body_font)
+            }
+            ButtonKind::Mode if active_mode => (
+                theme::accent_soft(),
+                theme::accent_soft_border(),
+                theme::accent_light(),
+                app.bold_font,
+            ),
+            ButtonKind::Mode => {
+                let fill = if pressed {
+                    theme::surface_pressed()
+                } else if hovered {
+                    theme::surface_hover()
+                } else {
+                    theme::surface_alt()
+                };
+                let border = if hovered || focused {
+                    theme::border_strong()
+                } else {
+                    theme::border_soft()
+                };
+                (
+                    fill,
+                    border,
+                    if hovered {
+                        theme::text()
+                    } else {
+                        theme::text_muted()
+                    },
+                    app.body_font,
+                )
+            }
+            _ => {
+                let fill = if pressed {
+                    theme::button_pressed()
+                } else if hovered {
+                    theme::button_hover()
+                } else {
+                    theme::button_bg()
+                };
+                let border = if focused {
+                    theme::accent_light()
+                } else if hovered {
+                    theme::border_strong()
+                } else {
+                    theme::button_border()
+                };
+                (fill, border, theme::text(), app.body_font)
+            }
+        }
     };
     let text = control_text(dis.hwndItem);
+    let radius = s(14);
 
     unsafe {
-        theme::round_rect(dis.hDC, &dis.rcItem, win32::scale(6, dpi), fill, border);
+        theme::round_rect(dis.hDC, &dis.rcItem, radius, fill, border);
         let mut text_rect = dis.rcItem;
-        text_rect.left += win32::scale(8, dpi);
-        text_rect.right -= win32::scale(8, dpi);
+        text_rect.left += s(10);
+        text_rect.right -= s(10);
         win32::draw_text(
             dis.hDC,
             &text,
             text_rect,
             DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-            app.body_font,
+            font,
             text_color,
         );
-        if focused {
+        if focused && enabled {
+            let inset = s(3);
             let focus = RECT {
-                left: dis.rcItem.left + win32::scale(4, dpi),
-                top: dis.rcItem.top + win32::scale(4, dpi),
-                right: dis.rcItem.right - win32::scale(4, dpi),
-                bottom: dis.rcItem.bottom - win32::scale(4, dpi),
+                left: dis.rcItem.left + inset,
+                top: dis.rcItem.top + inset,
+                right: dis.rcItem.right - inset,
+                bottom: dis.rcItem.bottom - inset,
             };
-            DrawFocusRect(dis.hDC, &focus);
+            let ring = match kind {
+                ButtonKind::Primary => theme::accent_text(),
+                ButtonKind::Danger => theme::error(),
+                _ => theme::accent_light(),
+            };
+            theme::round_outline(dis.hDC, &focus, (radius - inset * 2).max(s(4)), ring);
         }
     }
     true
@@ -4651,15 +5407,20 @@ fn checkbox_checked(app: &App, id: i32) -> bool {
 }
 
 fn draw_checkbox(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
+    let id = dis.CtlID as i32;
     let enabled = dis.itemState & ODS_DISABLED == 0;
-    let pressed = dis.itemState & ODS_SELECTED != 0;
+    let pressed = enabled && dis.itemState & ODS_SELECTED != 0;
     let focused = dis.itemState & ODS_FOCUS != 0;
-    let checked = checkbox_checked(app, dis.CtlID as i32);
+    let hovered = enabled && is_hovered(dis.hwndItem);
+    let checked = checkbox_checked(app, id);
     let dpi = app.dpi;
-    let box_size = win32::scale(16, dpi);
-    let radius = win32::scale(4, dpi);
-    let left = dis.rcItem.left;
-    let top = (dis.rcItem.top + dis.rcItem.bottom - box_size) / 2;
+    let s = |value: i32| win32::scale(value, dpi);
+    let background = control_background(app, id);
+    let row = dis.rcItem;
+    let box_size = s(16);
+    let radius = s(8);
+    let left = row.left;
+    let top = (row.top + row.bottom - box_size) / 2;
     let box_rect = RECT {
         left,
         top,
@@ -4667,30 +5428,42 @@ fn draw_checkbox(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
         bottom: top + box_size,
     };
     let text = control_text(dis.hwndItem);
+    let text_left = left + box_size + s(9);
 
     unsafe {
-        theme::fill(dis.hDC, &dis.rcItem, theme::window_bg());
-        if checked {
+        theme::fill(dis.hDC, &row, background);
+        let (text_width, _) = win32::measure_text(dis.hDC, &text, app.body_font);
+        if hovered {
+            let highlight = RECT {
+                left: row.left,
+                top: row.top,
+                right: (text_left + text_width + s(10)).min(row.right),
+                bottom: row.bottom,
+            };
             theme::round_rect(
                 dis.hDC,
-                &box_rect,
-                radius,
-                if enabled {
-                    theme::accent()
-                } else {
-                    theme::surface()
-                },
-                if enabled {
-                    theme::accent()
-                } else {
-                    theme::border_soft()
-                },
+                &highlight,
+                s(16),
+                theme::surface_hover(),
+                theme::surface_hover(),
             );
+        }
+        if checked {
+            let (fill, border) = if !enabled {
+                (theme::surface_alt(), theme::border_soft())
+            } else if pressed {
+                (theme::accent_pressed(), theme::accent_pressed())
+            } else if hovered {
+                (theme::accent_hover(), theme::accent_hover())
+            } else {
+                (theme::accent(), theme::accent())
+            };
+            theme::round_rect(dis.hDC, &box_rect, radius, fill, border);
             theme::checkmark(
                 dis.hDC,
                 left + box_size / 2,
                 top + box_size / 2,
-                box_size - win32::scale(6, dpi),
+                box_size - s(6),
                 if enabled {
                     theme::accent_text()
                 } else {
@@ -4698,23 +5471,24 @@ fn draw_checkbox(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
                 },
             );
         } else {
-            theme::round_rect(
-                dis.hDC,
-                &box_rect,
-                radius,
-                theme::check_bg(),
-                if !enabled {
-                    theme::border_soft()
-                } else if pressed {
-                    theme::accent()
-                } else {
-                    theme::button_border()
-                },
-            );
+            let border = if !enabled {
+                theme::border_soft()
+            } else if pressed {
+                theme::accent()
+            } else if hovered {
+                theme::accent_light()
+            } else {
+                theme::button_border()
+            };
+            theme::round_rect(dis.hDC, &box_rect, radius, theme::check_bg(), border);
         }
 
-        let mut text_rect = dis.rcItem;
-        text_rect.left = box_rect.right + win32::scale(9, dpi);
+        let text_rect = RECT {
+            left: text_left,
+            top: row.top,
+            right: row.right,
+            bottom: row.bottom,
+        };
         win32::draw_text(
             dis.hDC,
             &text,
@@ -4728,13 +5502,14 @@ fn draw_checkbox(app: &App, dis: &DRAWITEMSTRUCT) -> bool {
             },
         );
         if focused {
+            let gap = s(2);
             let focus = RECT {
-                left: dis.rcItem.left + 1,
-                top: dis.rcItem.top + 1,
-                right: dis.rcItem.right - 1,
-                bottom: dis.rcItem.bottom - 1,
+                left: box_rect.left - gap,
+                top: box_rect.top - gap,
+                right: box_rect.right + gap,
+                bottom: box_rect.bottom + gap,
             };
-            DrawFocusRect(dis.hDC, &focus);
+            theme::round_outline(dis.hDC, &focus, radius + gap * 2, theme::accent_light());
         }
     }
     true
@@ -4928,17 +5703,54 @@ unsafe extern "system" fn settings_wndproc(
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let hdc = wparam as HDC;
+            let control = lparam as HWND;
+            let id = if control.is_null() {
+                0
+            } else {
+                unsafe { GetDlgCtrlID(control) }
+            };
+            // Disabled EDIT controls use WM_CTLCOLORSTATIC instead of
+            // WM_CTLCOLOREDIT, but should keep their input background.
+            if is_edit_id(id) {
+                unsafe {
+                    SetBkColor(hdc, theme::input_bg());
+                    SetTextColor(hdc, theme::text_disabled());
+                }
+                return theme::input_brush() as isize;
+            }
+            let on_surface =
+                matches!(app.settings_page, PAGE_AUTOCORRECT | PAGE_MORE) && !is_tab(id);
             unsafe {
-                SetBkColor(hdc, theme::window_bg());
+                SetBkColor(
+                    hdc,
+                    if on_surface {
+                        theme::surface()
+                    } else {
+                        theme::window_bg()
+                    },
+                );
                 SetTextColor(hdc, theme::text());
             }
-            theme::window_brush() as isize
+            if on_surface {
+                theme::surface_brush() as isize
+            } else {
+                theme::window_brush() as isize
+            }
         }
         WM_CTLCOLOREDIT => {
             let hdc = wparam as HDC;
+            let control = lparam as HWND;
+            let enabled = control.is_null() || unsafe { IsWindowEnabled(control) != 0 };
             unsafe {
-                SetBkColor(hdc, theme::surface());
-                SetTextColor(hdc, theme::text());
+                SetBkColor(hdc, theme::input_bg());
+                SetTextColor(
+                    hdc,
+                    if enabled {
+                        theme::text()
+                    } else {
+                        theme::text_disabled()
+                    },
+                );
             }
             theme::input_brush() as isize
         }
@@ -4961,6 +5773,23 @@ unsafe extern "system" fn settings_wndproc(
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE && app.capture_active {
                 app.cancel_capture();
                 app.set_status("Назначение отменено: окно потеряло фокус.", false);
+            }
+            for id in [
+                EDIT_PAUSE,
+                EDIT_UNDO,
+                EDIT_EXCEPTION_WORDS,
+                EDIT_DATA_WORD,
+                EDIT_DATA_SEARCH,
+                EDIT_HISTORY_LIMIT,
+                EDIT_SNIPPET_TRIGGER,
+                EDIT_SNIPPET_TEXT,
+            ] {
+                let control = GetDlgItem(hwnd, id);
+                if !control.is_null() {
+                    unsafe {
+                        win32::invalidate(control);
+                    }
+                }
             }
             0
         }

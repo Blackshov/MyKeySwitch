@@ -32,7 +32,7 @@ CSS = r"""
     content: counter(page) " из " counter(pages);
     font-family: "Segoe UI", sans-serif;
     font-size: 9pt;
-    color: #666666;
+    color: #665f80;
   }
 }
 * { box-sizing: border-box; }
@@ -47,17 +47,17 @@ body {
 h1 {
   font-size: 24pt;
   line-height: 1.2;
-  color: #0b3d91;
+  color: #312e81;
   margin: 0 0 10pt 0;
   font-weight: 700;
 }
 h2 {
   font-size: 16pt;
   line-height: 1.25;
-  color: #0b3d91;
+  color: #312e81;
   margin: 0 0 10pt 0;
   padding-bottom: 7pt;
-  border-bottom: 1.5pt solid #0b3d91;
+  border-bottom: 1.5pt solid #6366f1;
   font-weight: 700;
   break-before: page;
   break-after: avoid;
@@ -66,7 +66,7 @@ h2:first-of-type { break-before: auto; }
 h3 {
   font-size: 13pt;
   line-height: 1.3;
-  color: #222222;
+  color: #1f2937;
   margin: 17pt 0 6pt 0;
   font-weight: 700;
   break-after: avoid;
@@ -74,7 +74,7 @@ h3 {
 h4 {
   font-size: 11pt;
   line-height: 1.35;
-  color: #333333;
+  color: #374151;
   margin: 12pt 0 5pt 0;
   font-weight: 700;
   break-after: avoid;
@@ -83,7 +83,7 @@ p { margin: 5pt 0 8pt 0; orphans: 2; widows: 2; }
 .toc + p { break-after: avoid; margin-bottom: 2pt; }
 .toc + p + ul { break-inside: avoid; }
 strong { font-weight: 700; }
-a { color: #0b5cad; text-decoration: none; }
+a { color: #4338ca; text-decoration: none; }
 ul, ol { margin: 5pt 0 8pt 0; padding-left: 22pt; }
 li { margin: 1.5pt 0; padding-left: 1pt; }
 li > p { margin: 3pt 0 5pt 0; }
@@ -94,13 +94,13 @@ ul ul ul { list-style-type: square; }
 code {
   font-family: Consolas, "Cascadia Mono", monospace;
   font-size: 9.5pt;
-  background: #f0f0f0;
+  background: #f2f1fb;
   padding: 1pt 2.6pt;
   border-radius: 2pt;
-  color: #1a1a1a;
+  color: #1f1b3a;
 }
 pre {
-  background: #f5f5f5;
+  background: #f6f5fc;
   padding: 7pt 9pt;
   margin: 7pt 0 11pt 0;
   border-radius: 3pt;
@@ -115,8 +115,8 @@ pre code { background: transparent; padding: 0; font-size: 9pt; border-radius: 0
 blockquote {
   margin: 10pt 0 12pt 0;
   padding: 8pt 12pt;
-  background: #eef3fb;
-  border-left: 3.6pt solid #0b3d91;
+  background: #f1f0ff;
+  border-left: 3.6pt solid #6366f1;
   break-inside: avoid;
 }
 blockquote p { margin: 0; }
@@ -128,12 +128,12 @@ table {
   line-height: 1.4;
 }
 th, td {
-  border: 0.8pt solid #bbbbbb;
+  border: 0.8pt solid #c9c5df;
   padding: 4.5pt 6pt;
   text-align: left;
   vertical-align: top;
 }
-th { background: #e8eef7; font-weight: 700; }
+th { background: #ebe9ff; color: #1e1b4b; font-weight: 700; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; }
 img {
@@ -141,15 +141,16 @@ img {
   max-width: 100%;
   height: auto;
   margin: 8pt auto 9pt auto;
-  border-radius: 4pt;
-  box-shadow: 0 1.5pt 6pt rgba(0, 0, 0, 0.18);
+  border-radius: 6pt;
+  box-shadow: 0 2pt 7pt rgba(49, 46, 129, 0.22);
   break-inside: avoid;
 }
+img[src$="08-light-theme.png"] { width: 92%; }
 .toc {
   margin: 0 0 12pt 0;
   padding: 10pt 14pt 10pt 14pt;
-  background: #f7f9fc;
-  border: 0.8pt solid #d5deea;
+  background: #f7f6ff;
+  border: 0.8pt solid #dcd8f5;
   border-radius: 4pt;
   break-inside: avoid;
 }
@@ -157,7 +158,7 @@ img {
   font-size: 13pt;
   line-height: 1.3;
   font-weight: 700;
-  color: #0b3d91;
+  color: #312e81;
   margin: 0 0 5pt 0;
 }
 .toc ul { list-style: none; margin: 0; padding: 0; }
@@ -165,7 +166,7 @@ img {
 .toc ul ul { margin-left: 12pt; }
 .toc ul ul li { margin: 3.8pt 0; font-size: 10.5pt; line-height: 1.35; }
 .toc ul ul ul { margin-left: 12pt; }
-.toc a { color: #0b5cad; text-decoration: none; }
+.toc a { color: #4338ca; text-decoration: none; }
 """
 
 

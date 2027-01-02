@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MyKeySwitch",
+  "version": "0.4.3",
+  "identifier": "com.mykeyswitch.app",
+  "build": {
+    "frontendDist": "./frontend"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "MyKeySwitch",
+        "width": 760,
+        "height": 620,
+        "minWidth": 760,
+        "minHeight": 620,
+        "resizable": true,
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}

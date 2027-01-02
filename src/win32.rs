@@ -3,8 +3,8 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{GetLastError, FILETIME, HWND, RECT, SYSTEMTIME};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontW, DeleteObject, DrawTextW, GetMonitorInfoW, InvalidateRect, MonitorFromRect,
-    SetBkMode, SetTextColor, DEFAULT_CHARSET, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, HGDIOBJ,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
+    SetBkMode, SetTextColor, DEFAULT_CHARSET, DT_CALCRECT, DT_NOPREFIX, DT_SINGLELINE, FW_NORMAL,
+    FW_SEMIBOLD, HBRUSH, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
 };
 use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -146,6 +146,34 @@ pub unsafe fn draw_text(hdc: HDC, text: &str, mut rect: RECT, flags: u32, font: 
     if !old_font.is_null() {
         windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_font);
     }
+}
+
+/// Measure a single line of text with the same font used for drawing. Does not
+/// paint anything; `DT_CALCRECT` only updates the supplied rectangle.
+pub unsafe fn measure_text(hdc: HDC, text: &str, font: HFONT) -> (i32, i32) {
+    let old_font = if font.is_null() {
+        std::ptr::null_mut()
+    } else {
+        windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, font as HGDIOBJ)
+    };
+    let wide = to_wide(text);
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    DrawTextW(
+        hdc,
+        wide.as_ptr(),
+        -1,
+        &mut rect,
+        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    if !old_font.is_null() {
+        windows_sys::Win32::Graphics::Gdi::SelectObject(hdc, old_font);
+    }
+    (rect.right - rect.left, rect.bottom - rect.top)
 }
 
 pub fn scale(value: i32, dpi: u32) -> i32 {

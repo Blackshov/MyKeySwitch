@@ -1,5 +1,7 @@
 /target
 /dist
 /.idea
+/node_modules
+/gen/schemas
 /tools/flag-icons
 /tools/gen-flags/node_modules

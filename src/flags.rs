@@ -11,6 +11,53 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 static FLAGS: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/flags");
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut chunks = bytes.chunks_exact(3);
+    for chunk in &mut chunks {
+        let n = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | chunk[2] as u32;
+        output.push(TABLE[((n >> 18) & 63) as usize] as char);
+        output.push(TABLE[((n >> 12) & 63) as usize] as char);
+        output.push(TABLE[((n >> 6) & 63) as usize] as char);
+        output.push(TABLE[(n & 63) as usize] as char);
+    }
+    match chunks.remainder() {
+        [first] => {
+            let n = (*first as u32) << 16;
+            output.push(TABLE[((n >> 18) & 63) as usize] as char);
+            output.push(TABLE[((n >> 12) & 63) as usize] as char);
+            output.push('=');
+            output.push('=');
+        }
+        [first, second] => {
+            let n = ((*first as u32) << 16) | ((*second as u32) << 8);
+            output.push(TABLE[((n >> 18) & 63) as usize] as char);
+            output.push(TABLE[((n >> 12) & 63) as usize] as char);
+            output.push(TABLE[((n >> 6) & 63) as usize] as char);
+            output.push('=');
+        }
+        _ => {}
+    }
+    output
+}
+
+/// Embedded flag PNG as a data URL for the web UI. Falls back to the globe.
+pub fn flag_data_url(country: Option<&str>) -> String {
+    let file = country
+        .map(|code| format!("{}.png", code.to_ascii_lowercase()))
+        .unwrap_or_else(|| "_globe.png".to_string());
+    let bytes = FLAGS
+        .get_file(&file)
+        .map(|file| file.contents())
+        .or_else(|| FLAGS.get_file("_globe.png").map(|file| file.contents()));
+    match bytes {
+        Some(bytes) => format!("data:image/png;base64,{}", base64_encode(bytes)),
+        None => String::new(),
+    }
+}
+
 pub struct FlagCache {
     icons: HashMap<(String, u32), HICON>,
 }
